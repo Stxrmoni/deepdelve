@@ -6,6 +6,7 @@ import curses
 import random
 
 from . import leaderboard, runlog
+from .coop import CoopGame
 from .game import KEYS_NEEDED, Game, depth_label
 from .mapgen import STAIRS, WALL
 
@@ -338,18 +339,256 @@ def next_game(g: Game) -> Game:
     return Game(random.randrange(2**32))
 
 
-def run(win, seed: int | None, daily: bool = False) -> None:
+# ------------------------------------------------------------------- co-op
+
+# One device, two players. Player 1 has the left side of the keyboard, player 2 the
+# arrows and numpad. Each key maps to one recorded action character (see runlog).
+COOP_P1 = {ord("w"): "k", ord("s"): "j", ord("a"): "h", ord("d"): "l",
+           ord("q"): "y", ord("e"): "u", ord("z"): "b", ord("c"): "n",
+           ord("f"): ".", ord("r"): "p"}
+COOP_P2 = {curses.KEY_UP: "k", curses.KEY_DOWN: "j", curses.KEY_LEFT: "h", curses.KEY_RIGHT: "l",
+           ord("8"): "k", ord("2"): "j", ord("4"): "h", ord("6"): "l",
+           ord("7"): "y", ord("9"): "u", ord("1"): "b", ord("3"): "n",
+           ord("0"): ".", ord("."): ".", 10: ".", 13: ".", curses.KEY_ENTER: ".", ord("p"): "p"}
+
+COOP_HELP = [
+    "CO-OP: HOW TO PLAY",
+    "",
+    "Each round, both players pick one action. Then the monsters move.",
+    "Find the 5 keys together (either of you can grab them). To go down, both",
+    "of you must stand next to the stairs. If one of you falls, the other can",
+    "carry on: take the stairs and the fallen player gets back up. If you both",
+    "fall, the run is over.",
+    "",
+    "  PLAYER 1 (@)  w a s d  move      q e z c  diagonals",
+    "                f  wait            r  drink a potion",
+    "  PLAYER 2 (&)  arrows   move      7 9 1 3  diagonals (numpad)",
+    "                0 / Enter  wait    p  drink a potion",
+    "",
+    "  ?  this help      Esc  quit",
+    "  k key   ! potion   | whetstone   * charm   > stairs",
+    "",
+    "Press any key to continue.",
+]
+
+COOP_ITEM_GLYPHS = {**ITEM_GLYPHS,
+                    "whetstone": ("|", ITEM_GLYPHS["whetstone"][1]),
+                    "charm": ("*", ITEM_GLYPHS["charm"][1])}
+
+
+def coop_action(k: int) -> tuple[int, str] | None:
+    """(player index, action character) for a key, or None."""
+    if k in COOP_P1:
+        return 0, COOP_P1[k]
+    if k in COOP_P2:
+        return 1, COOP_P2[k]
+    return None
+
+
+def draw_coop(win, g: CoopGame, chosen: dict) -> None:
+    win.erase()
+    h, w = win.getmaxyx()
+    if h < MIN_H or w < MIN_W:
+        put(win, 0, 0, f"Terminal too small: need {MIN_W}x{MIN_H}, have {w}x{h}.")
+        win.refresh()
+        return
+    put(win, 0, 1, f"DEPTH: {depth_label(g.depth)}" + (" DAILY" if g.daily_date else "")
+        + "   CO-OP", curses.A_BOLD)
+    put(win, 0, 48, f"KEYS: {g.keys}/{KEYS_NEEDED}", curses.color_pair(C_KEY) | curses.A_BOLD)
+    colours = (C_PLAYER, C_KEY)
+    for i, p in enumerate(g.players):
+        status = "FALLEN" if p.dead else f"HP {p.hp}/{p.max_hp}  ATK {p.attack}-{p.attack + 2}" \
+            f"  POTIONS {p.potions}"
+        ready = "  [ready]" if i in chosen else ""
+        low = not p.dead and p.hp / p.max_hp <= 0.3
+        put(win, 1 + i, 1, f"{p.glyph} {p.name}: {status}{ready}",
+            curses.color_pair(C_DANGER if p.dead or low else colours[i]) | curses.A_BOLD)
+
+    view_h, view_w = h - 7, w
+    lv = g.level
+    shown = g.living or g.players
+    cx = sum(p.x for p in shown) // len(shown)
+    cy = sum(p.y for p in shown) // len(shown)
+    ox = max(0, min(cx - view_w // 2, lv.width - view_w))
+    oy = max(0, min(cy - view_h // 2, lv.height - view_h))
+    unlocked = g.keys >= KEYS_NEEDED
+    top = 3
+    for sy in range(min(view_h, lv.height)):
+        for sx in range(min(view_w, lv.width)):
+            pos = (ox + sx, oy + sy)
+            if pos not in g.explored:
+                continue
+            t = lv.tile(*pos)
+            lit = pos in g.visible
+            dim = 0 if lit else curses.A_DIM
+            if t == WALL:
+                put(win, top + sy, sx, "#", dim)
+            elif t == STAIRS:
+                col = C_STAIRS_OK if unlocked else C_DANGER
+                put(win, top + sy, sx, ">", curses.color_pair(col) | curses.A_BOLD)
+            else:
+                put(win, top + sy, sx, ".", dim)
+            if lit and pos in g.items:
+                glyph, attr = COOP_ITEM_GLYPHS[g.items[pos]]
+                put(win, top + sy, sx, glyph, attr())
+    for m in g.monsters:
+        if (m.x, m.y) in g.visible:
+            put(win, top + m.y - oy, m.x - ox, m.kind.glyph,
+                curses.color_pair(C_MONSTER) | curses.A_BOLD)
+    for i, p in enumerate(g.players):
+        put(win, top + p.y - oy, p.x - ox, "x" if p.dead else p.glyph,
+            curses.color_pair(colours[i]) | curses.A_BOLD)
+    for i, msg in enumerate(g.messages[-3:]):
+        put(win, h - 3 + i, 1, msg)
+    win.refresh()
+
+
+def choose_round(win, g: CoopGame) -> dict | None:
+    """Collect one action from each living player, in either order. None means quit."""
+    need = [i for i, p in enumerate(g.players) if not p.dead]
+    chosen: dict[int, str] = {}
+    while len(chosen) < len(need):
+        draw_coop(win, g, chosen)
+        k = win.getch()
+        if k == 27:
+            return None
+        if k == ord("?"):
+            show_text(win, COOP_HELP)
+            continue
+        hit = coop_action(k)
+        if hit is None:
+            continue
+        i, c = hit
+        if i not in need or i in chosen:
+            continue
+        why = g.refusal(i, c)
+        if why:
+            g.log(why)  # it would do nothing, so it doesn't use up the action
+            continue
+        chosen[i] = c
+    return chosen
+
+
+def coop_death_screen(win, g: CoopGame) -> bool:
+    """Returns True to play again."""
+    a, b = g.players
+    lines = [
+        "BOTH FALLEN",
+        "",
+        f"{a.name} and {b.name} fell at {depth_label(g.depth)}, to a {g.killed_by}.",
+        f"Kills: {g.kills}    Rounds: {g.turns}    Seed: {g.seed}"
+        + ("    DAILY " + g.daily_date if g.daily_date else ""),
+        "",
+        "[r] descend again    [q] quit",
+    ]
+    while True:
+        win.erase()
+        for i, line in enumerate(lines):
+            put(win, 2 + i, 4, line, curses.color_pair(C_DANGER) | curses.A_BOLD if i == 0 else 0)
+        win.refresh()
+        k = win.getch()
+        if k in (ord("r"), ord("R")):
+            return True
+        if k in (ord("q"), ord("Q"), 27):
+            return False
+
+
+def play_coop(win, g: CoopGame) -> bool:
+    """Play one co-op run. Returns True if the players want another."""
+    show_text(win, COOP_HELP)
+    while True:
+        chosen = choose_round(win, g)
+        if chosen is None:
+            return False
+        g.play_round(lambda i: chosen[i])
+        if g.dead:
+            draw_coop(win, g, {})
+            return coop_death_screen(win, g)
+
+
+def next_coop(g: CoopGame) -> CoopGame:
+    names = tuple(p.name for p in g.players)
+    if g.daily_date:
+        return CoopGame(g.seed, daily_date=g.daily_date, names=names)
+    return CoopGame(random.randrange(2**32), names=names)
+
+
+def ask_coop_names(win) -> tuple[str, str] | None:
+    """Names to show for the two players. Player 1 defaults to your leaderboard name."""
+    saved = leaderboard.load_config().get("name", "")
+    first = text_entry(win, "PLAYER 1 (@): NAME", saved if leaderboard.valid_name(saved) else "Player1",
+                       "Letters, numbers, _ and -, up to 16. Enter to accept, Esc to cancel.",
+                       NAME_CHARS, 16, leaderboard.valid_name,
+                       "That name can't be used. Try another, or Esc to cancel.")
+    if first is None:
+        return None
+    second = text_entry(win, "PLAYER 2 (&): NAME", "Player2",
+                        "Your partner's name. Enter to accept, Esc to cancel.",
+                        NAME_CHARS, 16,
+                        lambda v: leaderboard.valid_name(v) and v.lower() != first.lower(),
+                        "That name can't be used, or it's the same as player 1. Try another.")
+    if second is None:
+        return None
+    return first, second
+
+
+MENU = [
+    ("1", "Solo"),
+    ("2", "Daily dungeon (the same for everyone today)"),
+    ("3", "Co-op: one device (two players, one keyboard)"),
+    ("4", "Co-op: online with a room code (coming soon)"),
+]
+
+
+def menu(win) -> str | None:
+    """The start menu: 'solo', 'daily', 'coop', or None to quit."""
+    while True:
+        win.erase()
+        put(win, 2, 4, "DEEP DELVE", curses.A_BOLD)
+        for i, (key, label) in enumerate(MENU):
+            put(win, 5 + i, 4, f"[{key}] {label}")
+        put(win, 6 + len(MENU), 4, "[q] quit")
+        win.refresh()
+        k = win.getch()
+        if k == ord("1"):
+            return "solo"
+        if k == ord("2"):
+            return "daily"
+        if k == ord("3"):
+            return "coop"
+        if k == ord("4"):
+            message(win, ["ONLINE CO-OP IS COMING SOON",
+                          "It needs the Deep Delve server. Try one device for now."])
+        if k in (ord("q"), ord("Q"), 27):
+            return None
+
+
+def run(win, seed: int | None, daily: bool = False, coop: bool = False) -> None:
     try:
         curses.curs_set(0)
     except curses.error:
         pass  # not every console can hide the cursor
     init_colors()
     win.keypad(True)
+    if seed is None and not daily and not coop:
+        choice = menu(win)  # `--seed`, `--daily` and `--coop` skip the menu
+        if choice is None:
+            return
+        daily, coop = choice == "daily", choice == "coop"
     if daily:
         today = runlog.today_utc()
-        g = Game(runlog.daily_seed(today), daily_date=today.isoformat())
+        seed, day = runlog.daily_seed(today), today.isoformat()
     else:
-        g = Game(seed)
+        day = None
+    if coop:
+        names = ask_coop_names(win)
+        if names is None:
+            return
+        g = CoopGame(seed, daily_date=day, names=names)
+        while play_coop(win, g):
+            g = next_coop(g)
+        return
+    g = Game(seed, daily_date=day)
     show_text(win, HELP)
     while True:
         draw(win, g)

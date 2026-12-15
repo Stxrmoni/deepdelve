@@ -52,6 +52,7 @@ class CoopGame(Game):
         self.keys = 0
         self.turns = 0
         self.kills = 0
+        self.killed_by = ""  # what felled the last player to fall
         self.messages: list[str] = []
         self.players = [Player(names[0], "@"), Player(names[1], "&")]
         self.new_level()
@@ -252,6 +253,7 @@ class CoopGame(Game):
         self.log(f"The {m.name} hits {p.name} for {dmg}.")
         if p.hp <= 0:
             p.hp, p.dead, p.killed_by = 0, True, m.name
+            self.killed_by = m.name
             self.log(f"{p.name} falls at {depth_label(self.depth)}, killed by a {m.name}.")
 
     def _maps(self) -> dict[int, dict]:

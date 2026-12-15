@@ -48,6 +48,8 @@ def main() -> None:
     parser.add_argument("--seed", type=int, help="seed for the dungeon generator")
     parser.add_argument("--daily", action="store_true",
                         help="play today's daily dungeon (same for everyone, UTC date)")
+    parser.add_argument("--coop", action="store_true",
+                        help="two players on one keyboard (skips the menu)")
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--selftest", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -63,7 +65,7 @@ def main() -> None:
     from .ui import run
 
     try:
-        curses.wrapper(run, args.seed, args.daily)
+        curses.wrapper(run, args.seed, args.daily, args.coop)
     except Exception:
         # A double-clicked .exe closes its window on exit, so keep errors on screen.
         if getattr(sys, "frozen", False):
