@@ -1,0 +1,35 @@
+name: windows-exe
+
+# Push a tag like v0.2.0 to build DeepDelve.exe and publish it as a GitHub Release.
+# Run it by hand (Actions tab -> windows-exe -> Run workflow) to just build the .exe as an artifact.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install game and PyInstaller
+        run: python -m pip install . pyinstaller
+      - name: Build DeepDelve.exe
+        run: pyinstaller --onefile --console --name DeepDelve tools/windows_entry.py
+      - name: Check the .exe starts
+        run: ./dist/DeepDelve.exe --selftest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DeepDelve-windows
+          path: dist/DeepDelve.exe
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ github.ref_name }}" dist/DeepDelve.exe --title "Deep Delve ${{ github.ref_name }}" --generate-notes

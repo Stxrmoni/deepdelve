@@ -11,9 +11,31 @@ Every level is a freshly generated cave. Find the **5 keys** hidden in its rooms
 sealed **staircase**, and descend another 100 metres. The Entrance is quiet. Below it, things get
 worse with every step. There is no bottom. How deep can you get?
 
+[![tests](https://github.com/Stxrmoni/deepdelve/actions/workflows/ci.yml/badge.svg)](https://github.com/Stxrmoni/deepdelve/actions/workflows/ci.yml)
+
 ## Play
 
-Needs Python 3.10+ on Linux or macOS. There are no dependencies.
+### Windows: download and double-click
+
+**[⬇ Download DeepDelve.exe](https://github.com/Stxrmoni/deepdelve/releases/latest/download/DeepDelve.exe)**
+
+You don't need Python. The game opens in its own console window.
+
+The first time you run it, Windows SmartScreen may say it "protected your PC", because the .exe
+isn't code-signed. Click **More info**, then **Run anyway**. The .exe is built from this repository's
+source by [GitHub Actions](.github/workflows/release.yml), so you can check exactly what's in it.
+
+### Linux, macOS or Windows with Python
+
+You need Python 3.10 or newer. On Linux and macOS there are no dependencies. On Windows,
+installing pulls in `windows-curses` automatically.
+
+```bash
+pip install git+https://github.com/Stxrmoni/deepdelve.git
+deepdelve
+```
+
+Or run it straight from a clone:
 
 ```bash
 git clone https://github.com/Stxrmoni/deepdelve.git
@@ -21,12 +43,7 @@ cd deepdelve
 python3 -m deepdelve
 ```
 
-Or install it as a command:
-
-```bash
-pip install .
-deepdelve
-```
+On Windows, use `python` instead of `python3`, and run `pip install windows-curses` once first.
 
 Share a run by its seed: `deepdelve --seed 1234` builds the same dungeon for everyone.
 

@@ -44,7 +44,11 @@ def init_colors() -> None:
     if not curses.has_colors():
         return
     curses.start_color()
-    curses.use_default_colors()
+    background = -1
+    try:
+        curses.use_default_colors()
+    except curses.error:
+        background = curses.COLOR_BLACK  # some consoles can't keep their own background
     pairs = {
         C_KEY: curses.COLOR_YELLOW,
         C_POTION: curses.COLOR_GREEN,
@@ -55,7 +59,7 @@ def init_colors() -> None:
         C_ITEM: curses.COLOR_MAGENTA,
     }
     for pair, color in pairs.items():
-        curses.init_pair(pair, color, -1)
+        curses.init_pair(pair, color, background)
 
 
 def put(win, y: int, x: int, text: str, attr: int = 0) -> None:
@@ -161,7 +165,10 @@ def death_screen(win, g: Game) -> bool:
 
 
 def run(win, seed: int | None) -> None:
-    curses.curs_set(0)
+    try:
+        curses.curs_set(0)
+    except curses.error:
+        pass  # not every console can hide the cursor
     init_colors()
     win.keypad(True)
     g = Game(seed)
