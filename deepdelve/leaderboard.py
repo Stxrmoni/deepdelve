@@ -55,10 +55,15 @@ def load_config(path: Path | None = None) -> dict:
 def save_config(cfg: dict, path: Path | None = None) -> None:
     path = path or CONFIG_PATH
     try:
-        # holds the secret key for your name: readable only by you where the OS allows
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        # Holds the secret key for your name: readable only by you where the OS allows.
+        # Written to a temporary file first, so a crash can't leave it half-written.
+        tmp = path.with_name(path.name + ".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
+            if hasattr(os, "fchmod"):
+                os.fchmod(f.fileno(), 0o600)
             f.write(json.dumps(cfg))
+        os.replace(tmp, path)
     except OSError:
         pass  # not being able to remember the name is not worth crashing over
 
@@ -101,20 +106,25 @@ def _post(url: str, collection: str, body: dict, opener) -> None:
         pass
 
 
-def claim_name(name: str, url: str | None = None,
-               opener=urllib.request.urlopen) -> tuple[str, str | None, str | None]:
-    """Claim a name. Returns (status, key, recovery code); status is ok, taken or offline."""
+def claim_name(name: str, url: str | None = None, opener=urllib.request.urlopen,
+               attempt: tuple[str, str] | None = None) -> tuple[str, str, str]:
+    """Claim a name. Returns (status, key, recovery code).
+
+    status is ok, taken, busy (rate limited) or offline. The key and code are returned
+    whatever happens: if the reply was lost, the server may have saved the claim, so the
+    caller keeps them and passes them back as `attempt` next time.
+    """
+    key, code = attempt or (new_key(), new_recovery_code())
     url = server_url() if url is None else url
     if not url:
-        return "offline", None, None
-    key, code = new_key(), new_recovery_code()
+        return "offline", key, code
     try:
         _post(url, "players", {"name": name, "key_hash": key_hash(key),
                                "recovery_hash": recovery_hash(code, name)}, opener)
     except urllib.error.HTTPError as e:
-        return ("taken" if e.code == 400 else "offline"), None, None
+        return {400: "taken", 429: "busy"}.get(e.code, "offline"), key, code
     except Exception:
-        return "offline", None, None
+        return "offline", key, code
     return "ok", key, code
 
 

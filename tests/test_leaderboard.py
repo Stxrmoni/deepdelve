@@ -112,6 +112,15 @@ class SubmitTests(unittest.TestCase):
 
 
 class ConfigTests(unittest.TestCase):
+    @unittest.skipIf(os.name != "posix", "file modes are POSIX-only")
+    def test_existing_config_becomes_private(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "cfg.json"
+            path.write_text("{}")
+            path.chmod(0o644)
+            save_config({"name": "Star", "key": "k" * 64}, path)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
     def test_config_roundtrip_and_corrupt_file(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "cfg.json"
@@ -122,8 +131,6 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(load_config(path), {})
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class AccountTests(unittest.TestCase):
@@ -165,8 +172,26 @@ class AccountTests(unittest.TestCase):
 
     def test_claim_taken(self):
         _, opener = self.capture(400)
-        self.assertEqual(leaderboard.claim_name("Star", url="http://x", opener=opener),
-                         ("taken", None, None))
+        self.assertEqual(leaderboard.claim_name("Star", url="http://x", opener=opener)[0], "taken")
+
+    def test_claim_busy_on_rate_limit(self):
+        _, opener = self.capture(429)
+        self.assertEqual(leaderboard.claim_name("Star", url="http://x", opener=opener)[0], "busy")
+
+    def test_claim_can_reuse_an_earlier_attempt(self):
+        seen, opener = self.capture()
+        status, key, code = leaderboard.claim_name("Star", url="http://x", opener=opener,
+                                                   attempt=("9" * 64, "ABCD-2345-EFGH"))
+        self.assertEqual((status, key, code), ("ok", "9" * 64, "ABCD-2345-EFGH"))
+        self.assertEqual(seen[0][1]["key_hash"], leaderboard.key_hash("9" * 64))
+
+    def test_offline_claim_still_returns_the_attempt(self):
+        def opener(req, timeout):
+            raise TimeoutError()
+        status, key, code = leaderboard.claim_name("Star", url="http://x", opener=opener)
+        self.assertEqual(status, "offline")
+        self.assertRegex(key, "^[0-9a-f]{64}$")
+        self.assertTrue(code)
 
     def test_claim_offline(self):
         def opener(req, timeout):
@@ -195,3 +220,7 @@ class AccountTests(unittest.TestCase):
         seen, opener = self.capture()
         submit(played_game(), "Star", None, url="http://x", opener=opener, key="k" * 64)
         self.assertEqual(seen[0][1]["key"], "k" * 64)
+
+
+if __name__ == "__main__":
+    unittest.main()

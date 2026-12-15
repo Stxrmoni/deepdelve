@@ -236,9 +236,11 @@ def load_players(pb) -> dict:
             for p in pb.records("", fields="id,name,key_hash,recovery_hash", collection="players")}
 
 
-def apply_recoveries(pb, players: dict) -> None:
+def apply_recoveries(pb, players: dict, pending: list[dict] | None = None) -> None:
     """Move names to new computers when the recovery code is right. Codes are then wiped."""
-    for rec in pb.records('status="pending"', collection="recoveries"):
+    if pending is None:
+        pending = pb.records('status="pending"', collection="recoveries")
+    for rec in pending:
         owner = players.get(rec.get("name", "").lower())
         ok = bool(owner) and recovery_hash(rec.get("code", ""), owner["name"]) == owner["recovery_hash"]
         try:
@@ -274,13 +276,25 @@ def main(argv: list[str] | None = None, env: dict | None = None) -> int:
 
     pb = PocketBase(env["PB_URL"])
     pb.login(env["PB_ADMIN_EMAIL"], env["PB_ADMIN_PASSWORD"])
-    replayer = local_replayer(args.repo, args.cache)
-    players = load_players(pb)
-    apply_recoveries(pb, players)  # before runs, so runs from a recovered name's new key count
-    pending = pb.records('status="pending"')
+    checked = process(pb, local_replayer(args.repo, args.cache), args.budget)
+    verified = pb.records('status="verified"', fields=BOARD_FIELDS)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(build_boards(verified, today), indent=1))
+    print(f"checked {checked} new runs; {len(verified)} verified in total -> {args.out}")
+    return 0
+
+
+def process(pb, replayer: Replayer, budget: float) -> int:
+    """Apply recoveries, then check pending runs. Returns how many runs were checked."""
     started, checked = time.monotonic(), 0
+    # Read runs and recoveries before players: a player is always created before their
+    # runs, so every run read here has its player in the list loaded next.
+    pending = pb.records('status="pending"')
+    recoveries = pb.records('status="pending"', collection="recoveries")
+    players = load_players(pb)
+    apply_recoveries(pb, players, recoveries)  # first, so a recovered name's new key counts
     for rec in pending:
-        if time.monotonic() - started >= args.budget:
+        if time.monotonic() - started >= budget:
             print(f"time budget used; {len(pending) - checked} runs left for next time")
             break
         checked += 1
@@ -295,11 +309,7 @@ def main(argv: list[str] | None = None, env: dict | None = None) -> int:
             print(f"{rec['id']}: couldn't save result ({e})", file=sys.stderr)
             continue
         print(f"{rec['id']} {rec.get('name')!r} v{rec.get('version')}: {status} {reason}".rstrip())
-    verified = pb.records('status="verified"', fields=BOARD_FIELDS)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(build_boards(verified, today), indent=1))
-    print(f"checked {checked} new runs; {len(verified)} verified in total -> {args.out}")
-    return 0
+    return checked
 
 
 if __name__ == "__main__":

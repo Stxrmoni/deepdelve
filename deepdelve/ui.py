@@ -214,22 +214,49 @@ def show_recovery_code(win, code: str) -> None:
             return
 
 
-def get_account(win, claim, recover) -> tuple[str, str] | None:
+def _save_account(name: str, key: str) -> None:
+    cfg = leaderboard.load_config()
+    cfg.pop("claim_attempt", None)
+    leaderboard.save_config({**cfg, "name": name, "key": key})
+
+
+def get_account(win, claim, recover, name: str = "") -> tuple[str, str] | None:
     """Claim a name (or recover one) and save it. Returns (name, key), or None if not set up."""
-    name, hint = "", None
+    hint = None
     while True:
         name = ask_name(win, name, hint)
         if name is None:
             return None
-        status, key, code = claim(name)
-        if status == "offline":
-            message(win, ["COULDN'T REACH THE LEADERBOARD",
-                          "Check your internet and press s to try again."])
+        # An earlier claim of this name whose reply never arrived: try again with the same
+        # key and code, since the server may already have it.
+        earlier = leaderboard.load_config().get("claim_attempt") or {}
+        reuse = None
+        if str(earlier.get("name", "")).lower() == name.lower():
+            reuse = (earlier.get("key"), earlier.get("code"))
+        status, key, code = claim(name, attempt=reuse) if reuse else claim(name)
+        if status in ("offline", "busy"):
+            if key and code:
+                cfg = leaderboard.load_config()
+                cfg["claim_attempt"] = {"name": name, "key": key, "code": code}
+                leaderboard.save_config(cfg)
+            message(win, ["COULDN'T REACH THE LEADERBOARD" if status == "offline"
+                          else "THE LEADERBOARD IS BUSY",
+                          "Check your internet and press s to try again." if status == "offline"
+                          else "Too many tries. Wait a minute, then press s to try again."])
             return None
         if status == "ok":
-            leaderboard.save_config({**leaderboard.load_config(), "name": name, "key": key})
+            _save_account(name, key)
             show_recovery_code(win, code)
             return name, key
+        if reuse:
+            # Taken, probably by our own earlier claim: recover it with the code we made.
+            ok, msg, new_key = recover(name, leaderboard.normalise_code(reuse[1]))
+            message(win, ["RECOVERY SENT" if ok else "RECOVERY FAILED", msg])
+            if not ok:
+                return None
+            _save_account(name, new_key)
+            show_recovery_code(win, reuse[1])
+            return name, new_key
         # taken
         win.erase()
         put(win, 2, 4, f"{name} IS TAKEN", curses.A_BOLD)
@@ -255,7 +282,7 @@ def get_account(win, claim, recover) -> tuple[str, str] | None:
         ok, msg, new_key = recover(name, leaderboard.normalise_code(entered))
         message(win, ["RECOVERY SENT" if ok else "RECOVERY FAILED", msg])
         if ok:
-            leaderboard.save_config({**leaderboard.load_config(), "name": name, "key": new_key})
+            _save_account(name, new_key)
             return name, new_key
 
 
@@ -271,7 +298,7 @@ def death_screen(win, g: Game, submit=leaderboard.submit, claim=leaderboard.clai
         "",
         "[r] descend again    [q] quit",
     ]
-    submit_line = "[s] submit to leaderboard"
+    submit_line = "[s] submit to leaderboard    [n] change name"
     submitted = False
     while True:
         win.erase()
@@ -283,11 +310,15 @@ def death_screen(win, g: Game, submit=leaderboard.submit, claim=leaderboard.clai
             return True
         if k in (ord("q"), ord("Q"), 27):
             return False
+        if k in (ord("n"), ord("N")):
+            # Also the way back if runs stop showing up (say, a mistyped recovery code).
+            get_account(win, claim, recover, leaderboard.load_config().get("name", ""))
+            continue
         if k in (ord("s"), ord("S")) and not submitted:
             cfg = leaderboard.load_config()
             name, key = cfg.get("name", ""), cfg.get("key", "")
             if not (leaderboard.valid_name(name) and key):
-                account = get_account(win, claim, recover)
+                account = get_account(win, claim, recover, name)
                 if account is None:
                     continue
                 name, key = account

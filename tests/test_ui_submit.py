@@ -184,6 +184,38 @@ class AccountUITests(unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.assertEqual(leaderboard.load_config(), {})
 
+    def test_change_name_from_death_screen(self):
+        # Runs not showing up (say a mistyped recovery code)? [n] starts over with the name.
+        leaderboard.save_config({"name": "Star", "key": "old" + "0" * 61})
+        win = self.death(keys("n") + [10] + keys("r") + keys("abcd2345efgh") + [10] + keys(" ")
+                         + keys("s") + keys("q"),
+                         claim=lambda n: ("taken", None, None),
+                         recover=lambda n, c: (True, "Recovery sent.", "r" * 64))
+        self.assertEqual(leaderboard.load_config(), {"name": "Star", "key": "r" * 64})
+        self.assertEqual(self.calls, [("Star", "r" * 64)])
+
+    def test_death_screen_offers_change_name(self):
+        win = self.death(keys("q"))
+        self.assertIn("[n] change name", win.screen())
+
+    def test_lost_claim_reply_is_retried_with_same_key_then_recovered(self):
+        # The server saved the claim but the reply timed out; on retry the name looks taken.
+        attempts, recovered = [], []
+
+        def claim(n, attempt=None):
+            attempts.append(attempt)
+            return ("offline", "a" * 64, CODE) if len(attempts) == 1 else ("taken", None, None)
+
+        self.death(keys("s") + keys("Star") + [10] + keys(" ")  # offline
+                   + keys("s") + keys("Star") + [10]  # retry: taken -> auto-recover
+                   + keys(" ") + [10] + keys("q"),
+                   claim=claim,
+                   recover=lambda n, c: recovered.append((n, c)) or (True, "sent", "a" * 64))
+        self.assertEqual(attempts, [None, ("a" * 64, CODE)])
+        self.assertEqual(recovered, [("Star", leaderboard.normalise_code(CODE))])
+        self.assertEqual(leaderboard.load_config(), {"name": "Star", "key": "a" * 64})
+        self.assertEqual(self.calls, [("Star", "a" * 64)])
+
     def test_escape_on_name_cancels(self):
         self.death(keys("s") + [27] + keys("q"))
         self.assertEqual(self.calls, [])

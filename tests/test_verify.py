@@ -226,8 +226,6 @@ class MainWithoutServerTests(unittest.TestCase):
             self.assertEqual(data["versions"][__version__]["all_time"], [])
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 from deepdelve import leaderboard as lb  # noqa: E402
@@ -256,7 +254,30 @@ class FakePB:
         return {}
 
 
+class OrderPB:
+    """Records which collections are read, in order."""
+
+    def __init__(self):
+        self.reads = []
+
+    def records(self, filter_, fields="", collection="runs"):
+        self.reads.append((collection, filter_))
+        return []
+
+    def call(self, method, path, body=None):
+        return {}
+
+
 class AccountVerifyTests(unittest.TestCase):
+    def test_pending_runs_and_recoveries_fetched_before_players(self):
+        # A player is always created before their run; reading runs first means every
+        # fetched run's player is already there when players are loaded.
+        pb = OrderPB()
+        verify_runs.process(pb, in_process, budget=60)
+        order = [c for c, f in pb.reads]
+        self.assertLess(order.index("runs"), order.index("players"))
+        self.assertLess(order.index("recoveries"), order.index("players"))
+
     def finished(self, *a):
         depth, turns, _ = in_process(*a)
         return depth, turns, True
@@ -315,3 +336,7 @@ class AccountVerifyTests(unittest.TestCase):
                       "new_key_hash": lb.key_hash("3" * 64)}])
         apply_recoveries(pb, players_dict())
         self.assertEqual(pb.patches[-1][2]["status"], "rejected")
+
+
+if __name__ == "__main__":
+    unittest.main()
