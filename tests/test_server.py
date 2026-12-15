@@ -102,6 +102,31 @@ class ServerTests(PocketBaseTestCase):
         _, data = request("GET", RUNS + '?filter=(status="pending")', token=self.token)
         self.assertEqual(data["items"], [])
 
+    def test_coop_run_end_to_end(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        from deepdelve import __version__
+        from deepdelve.leaderboard import claim_name
+        from tools import verify_runs
+
+        from .coopbot import play_bot
+        from .pbtest import ADMIN
+        g = play_bot(1)
+        self.assertTrue(g.dead)
+        g.players[1].name = "Buddy"
+        _, key, _ = claim_name("Duo", url=URL)
+        self.assertTrue(submit(g, "Duo", None, url=URL, key=key)[0])
+        env = {"PB_URL": URL, "PB_ADMIN_EMAIL": ADMIN[0], "PB_ADMIN_PASSWORD": ADMIN[1]}
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "lb.json"
+            verify_runs.main(["--out", str(out), "--cache", d], env=env)
+            board = json.loads(out.read_text())["versions"][__version__]
+        self.assertEqual([(r["name"], r["depth"]) for r in board["coop"]["all_time"]],
+                         [("Duo + Buddy", g.depth)])
+        self.assertNotIn("Duo", [r["name"] for r in board["all_time"]])
+
     def test_budget_leaves_runs_pending(self):
         import tempfile
         from pathlib import Path
@@ -162,6 +187,22 @@ class AccountServerTests(PocketBaseTestCase):
                                                       "new_key_hash": HASH,
                                                       "status": "applied"})[0], 400)
         self.assertEqual(request("GET", RECOVERIES)[0], 403)
+
+    def test_runs_accept_mode_and_partner(self):
+        status, data = request("POST", RUNS, payload(mode="coop", partner="Bob"))
+        self.assertEqual(status, 200, data)
+        _, rec = request("GET", f"{RUNS}/{data['id']}", token=self.token)
+        self.assertEqual((rec["mode"], rec["partner"]), ("coop", "Bob"))
+
+    def test_runs_refuse_bad_mode_or_partner(self):
+        self.assertEqual(request("POST", RUNS, payload(mode="trio"))[0], 400)
+        self.assertEqual(request("POST", RUNS, payload(mode="coop", partner="two words"))[0], 400)
+
+    def test_runs_without_mode_still_accepted(self):
+        # Games that don't send a mode (solo) are fine.
+        body = payload()
+        body.pop("mode"), body.pop("partner")
+        self.assertEqual(request("POST", RUNS, body)[0], 200)
 
     def test_runs_accept_a_key(self):
         status, data = request("POST", RUNS, payload(key="c" * 64))

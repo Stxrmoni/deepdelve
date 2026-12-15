@@ -43,12 +43,23 @@ class PayloadTests(unittest.TestCase):
         g = played_game()
         p = build_payload(g, "Tester", None)
         self.assertEqual(set(p), {"name", "seed", "daily_date", "actions", "claimed_depth",
-                                  "claimed_turns", "version", "status", "key"})
+                                  "claimed_turns", "version", "status", "key", "mode",
+                                  "partner"})
         self.assertEqual(p["status"], "pending")
         self.assertEqual(p["daily_date"], "")
         self.assertEqual((p["seed"], p["actions"], p["claimed_depth"], p["claimed_turns"]),
                          (9, ".....", 0, 5))
         self.assertEqual(p["version"], __version__)
+
+    def test_payload_solo_mode(self):
+        p = build_payload(played_game(), "T", None)
+        self.assertEqual((p["mode"], p["partner"]), ("solo", ""))
+
+    def test_payload_coop_mode_names_the_partner(self):
+        from deepdelve.coop import CoopGame
+        g = CoopGame(9, names=("Star", "Bob"))
+        p = build_payload(g, "Star", None)
+        self.assertEqual((p["mode"], p["partner"], p["claimed_turns"]), ("coop", "Bob", 0))
 
     def test_payload_daily_date(self):
         self.assertEqual(build_payload(played_game(), "T", "2026-12-16")["daily_date"], "2026-12-16")

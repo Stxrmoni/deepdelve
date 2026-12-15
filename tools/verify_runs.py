@@ -43,16 +43,23 @@ REPLAY_TIMEOUT = 120  # seconds per run
 ACTION_CHARS = set("hjklyubn.p")
 VERSION_RE = re.compile(r"\d+(\.\d+)*")
 
-# (version, seed, actions, daily_date) -> (depth, turns, dead)
-Replayer = Callable[[str, int, str, "str | None"], "tuple[int, int, bool]"]
+# (version, seed, actions, daily_date, mode) -> (depth, turns, dead)
+Replayer = Callable[..., "tuple[int, int, bool]"]
 
 # Runs inside an extracted older release. Reads the actions on stdin.
 SNIPPET = """
 import json, sys
 sys.path.insert(0, sys.argv[1])
-from deepdelve.runlog import replay
 try:
-    g = replay(int(sys.argv[2]), sys.stdin.read(), sys.argv[3] or None)
+    if sys.argv[4] == "coop":
+        try:
+            from deepdelve.runlog import replay_coop as play
+        except ImportError:  # that release has no co-op
+            print(json.dumps({"missing": "coop"}))
+            sys.exit(0)
+    else:
+        from deepdelve.runlog import replay as play
+    g = play(int(sys.argv[2]), sys.stdin.read(), sys.argv[3] or None)
 except ValueError:
     print(json.dumps({"error": "bad actions"}))
 else:
@@ -87,8 +94,8 @@ def local_replayer(repo: Path, cache: Path) -> Replayer:
             t.extractall(dest, filter="data")
         return dest
 
-    def run(version: str, seed: int, actions: str,
-            daily_date: str | None) -> tuple[int, int, bool]:
+    def run(version: str, seed: int, actions: str, daily_date: str | None,
+            mode: str = "solo") -> tuple[int, int, bool]:
         if not VERSION_RE.fullmatch(version) or version_key(version) < MIN_VERSION:
             raise LookupError(version)
         if tagged(version):
@@ -99,12 +106,14 @@ def local_replayer(repo: Path, cache: Path) -> Replayer:
             raise LookupError(version)
         # Always in a child process, so a slow run can be cut off.
         out = subprocess.run([sys.executable, "-I", "-c", SNIPPET, code, str(seed),
-                              daily_date or ""],
+                              daily_date or "", mode],
                              input=actions, capture_output=True, text=True,
                              timeout=REPLAY_TIMEOUT)
         if out.returncode != 0:
             raise RuntimeError(f"re-play of {version} failed: {out.stderr[-500:]}")
         result = json.loads(out.stdout)
+        if "missing" in result:
+            raise LookupError(version)
         if "error" in result:
             raise ValueError(result["error"])
         return result["depth"], result["turns"], result["dead"]
@@ -134,6 +143,13 @@ def check_run(rec: dict, replayer: Replayer,
     actions = rec.get("actions", "")
     if not actions or len(actions) > MAX_ACTIONS or not set(actions) <= ACTION_CHARS:
         return reject("bad actions")
+    mode = rec.get("mode") or "solo"
+    if mode not in ("solo", "coop"):
+        return reject("bad mode")
+    if mode == "coop":
+        partner = rec.get("partner") or ""
+        if not valid_name(partner) or partner.lower() == rec["name"].lower():
+            return reject("bad name")
     seed = int(rec.get("seed", 0))
     daily_date = rec.get("daily_date") or None
     if daily_date:
@@ -144,7 +160,7 @@ def check_run(rec: dict, replayer: Replayer,
         if daily_seed(day) != seed:
             return reject("wrong daily seed")
     try:
-        depth, turns, dead = replayer(str(rec.get("version", "")), seed, actions, daily_date)
+        depth, turns, dead = replayer(str(rec.get("version", "")), seed, actions, daily_date, mode)
     except LookupError:
         return reject("unknown version")
     except ValueError:
@@ -161,15 +177,16 @@ def check_run(rec: dict, replayer: Replayer,
     return "verified", depth, ""
 
 
-def _ranked(runs: list[dict]) -> list[dict]:
-    """Best run per name, best first, top 50."""
+def _ranked(runs: list[dict], coop: bool = False) -> list[dict]:
+    """Best run per name (per pair of names, for co-op), best first, top 50."""
     order = sorted(runs, key=lambda r: (-r["verified_depth"], r["claimed_turns"], r["created"]))
     seen, rows = set(), []
     for r in order:
-        if r["name"] in seen:
+        label = f"{r['name']} + {r.get('partner', '')}" if coop else r["name"]
+        if label.lower() in seen:
             continue
-        seen.add(r["name"])
-        rows.append({"name": r["name"], "depth": r["verified_depth"], "turns": r["claimed_turns"],
+        seen.add(label.lower())
+        rows.append({"name": label, "depth": r["verified_depth"], "turns": r["claimed_turns"],
                      "seed": r["seed"], "date": r["created"][:10]})
         if len(rows) == TOP:
             break
@@ -181,19 +198,25 @@ def build_boards(verified: list[dict], today: str, current: str = __version__) -
     for r in verified:
         by_version.setdefault(r["version"], []).append(r)
     seed = daily_seed(date.fromisoformat(today))
+
+    def board(runs: list[dict], coop: bool) -> dict:
+        return {"all_time": _ranked(runs, coop),
+                "daily": {"date": today, "seed": seed,
+                          "runs": _ranked([r for r in runs if r.get("daily_date") == today],
+                                          coop)}}
+
     versions = {}
     for v in sorted(by_version, key=version_key, reverse=True):
         runs = by_version[v]
-        versions[v] = {
-            "all_time": _ranked(runs),
-            "daily": {"date": today, "seed": seed,
-                      "runs": _ranked([r for r in runs if r.get("daily_date") == today])},
-        }
+        solo = [r for r in runs if (r.get("mode") or "solo") == "solo"]
+        coop = [r for r in runs if r.get("mode") == "coop"]
+        # solo stays at the top level; co-op has its own board beside it
+        versions[v] = {**board(solo, False), "coop": board(coop, True)}
     return {"updated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "current": current, "versions": versions}
 
 
-BOARD_FIELDS = "name,seed,daily_date,version,verified_depth,claimed_turns,created"
+BOARD_FIELDS = "name,seed,daily_date,version,verified_depth,claimed_turns,created,mode,partner"
 
 
 class PocketBase:

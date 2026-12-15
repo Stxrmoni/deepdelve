@@ -72,6 +72,8 @@ _DIR_KEY = {
 
 
 class Game:
+    mode = "solo"
+
     def __init__(self, seed: int | None = None, daily_date: str | None = None):
         self.seed = seed if seed is not None else random.randrange(2**32)
         self.daily_date = daily_date

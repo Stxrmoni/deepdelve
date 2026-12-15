@@ -159,6 +159,8 @@ def build_payload(game, name: str, daily_date: str | None, key: str = "") -> dic
         "claimed_turns": game.turns,
         "version": __version__,
         "status": "pending",
+        "mode": getattr(game, "mode", "solo"),
+        "partner": game.players[1].name if getattr(game, "mode", "solo") == "coop" else "",
     }
 
 

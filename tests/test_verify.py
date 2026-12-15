@@ -47,12 +47,80 @@ def record(g, name="Tester", version=__version__, **changes):
     return rec
 
 
-def in_process(version, seed, actions, daily_date):
+def in_process(version, seed, actions, daily_date, mode="solo"):
     if version != __version__:
         raise LookupError(version)
-    from deepdelve.runlog import replay
-    g = replay(seed, actions, daily_date)
+    from deepdelve.runlog import replay, replay_coop
+    g = (replay_coop if mode == "coop" else replay)(seed, actions, daily_date)
     return g.depth, g.turns, g.dead
+
+
+_COOP = None
+
+
+def coop_died():
+    """A real finished co-op run (reckless bot, seed 1: dies at 200m after 231 rounds)."""
+    global _COOP
+    if _COOP is None:
+        from tests.coopbot import play_bot
+        _COOP = play_bot(1)
+        assert _COOP.dead
+    return _COOP
+
+
+def coop_record(**changes):
+    g = coop_died()
+    rec = record(g, partner="Bob", mode="coop")
+    rec.update(changes)
+    return rec
+
+
+class CoopCheckTests(unittest.TestCase):
+    def test_verifies_honest_coop_run(self):
+        g = coop_died()
+        self.assertEqual(check_run(coop_record(), in_process), ("verified", g.depth, ""))
+
+    def test_coop_run_is_not_a_solo_run(self):
+        # The same keypresses re-played as solo don't match, so the mode can't be swapped.
+        self.assertEqual(check_run(coop_record(mode="solo"), in_process)[0], "rejected")
+
+    def test_rejects_inflated_coop_depth(self):
+        rec = coop_record()
+        rec["claimed_depth"] += 1
+        self.assertEqual(check_run(rec, in_process)[2], "claim mismatch")
+
+    def test_rejects_bad_partner_name(self):
+        for bad in ["", "two words", "admin", "x" * 17, "Tester", "TESTER"]:
+            self.assertEqual(check_run(coop_record(partner=bad), in_process)[2], "bad name", bad)
+
+    def test_rejects_unknown_mode(self):
+        self.assertEqual(check_run(coop_record(mode="trio"), in_process)[2], "bad mode")
+
+    def test_half_a_round_is_bad_actions(self):
+        # both players are alive at the Entrance, so one action is only half a round
+        self.assertEqual(check_run(coop_record(actions="."), in_process)[2], "bad actions")
+
+    def test_solo_runs_still_need_no_partner(self):
+        self.assertEqual(check_run(record(died(), mode="solo", partner=""), in_process)[0],
+                         "verified")
+        self.assertEqual(check_run(record(died(), mode="", partner=""), in_process)[0], "verified")
+
+    def test_coop_run_from_a_version_without_coop_is_unknown_version(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d) / "repo"
+            shutil.copytree(ROOT / "deepdelve", repo / "deepdelve",
+                            ignore=shutil.ignore_patterns("__pycache__", "coop.py"))
+            runlog = repo / "deepdelve" / "runlog.py"
+            runlog.write_text(runlog.read_text().split("def replay_coop")[0])
+            (repo / "deepdelve" / "__init__.py").write_text('__version__ = "26.1"\n')
+            git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            subprocess.run(git + ["add", "."], check=True)
+            subprocess.run(git + ["commit", "-qm", "old"], check=True)
+            subprocess.run(git + ["tag", "v26.1"], check=True)
+            replayer = local_replayer(repo, Path(d) / "cache")
+            self.assertEqual(check_run(coop_record(version="26.1"), replayer)[2],
+                             "unknown version")
 
 
 class CheckRunTests(unittest.TestCase):
@@ -122,9 +190,35 @@ class CheckRunTests(unittest.TestCase):
 
 
 def row(name, depth, turns, version="26.1", daily_date="", created="2026-12-16 10:00:00.000Z",
-        seed=1):
+        seed=1, mode="", partner=""):
     return {"name": name, "verified_depth": depth, "claimed_turns": turns, "version": version,
-            "daily_date": daily_date, "created": created, "seed": seed}
+            "daily_date": daily_date, "created": created, "seed": seed, "mode": mode,
+            "partner": partner}
+
+
+class CoopBoardTests(unittest.TestCase):
+    def test_coop_has_its_own_board(self):
+        boards = build_boards(
+            [row("A", 5, 90), row("A", 2, 50, mode="coop", partner="B"),
+             row("A", 4, 80, mode="coop", partner="B"), row("A", 3, 10, mode="coop", partner="C"),
+             row("A", 1, 10, mode="solo")], "2026-12-16", current="26.1")
+        v = boards["versions"]["26.1"]
+        self.assertEqual([r["name"] for r in v["all_time"]], ["A"])
+        self.assertEqual([(r["name"], r["depth"]) for r in v["coop"]["all_time"]],
+                         [("A + B", 4), ("A + C", 3)])
+
+    def test_coop_daily_only_today(self):
+        boards = build_boards(
+            [row("A", 5, 1, mode="coop", partner="B", daily_date="2026-12-16"),
+             row("C", 6, 1, mode="coop", partner="D", daily_date="2026-12-15"),
+             row("E", 9, 1, daily_date="2026-12-16")], "2026-12-16", current="26.1")
+        coop = boards["versions"]["26.1"]["coop"]["daily"]
+        self.assertEqual([r["name"] for r in coop["runs"]], ["A + B"])
+        self.assertEqual(coop["date"], "2026-12-16")
+
+    def test_current_version_always_has_a_coop_board(self):
+        boards = build_boards([], "2026-12-16", current="26.1")
+        self.assertEqual(boards["versions"]["26.1"]["coop"]["all_time"], [])
 
 
 class BoardTests(unittest.TestCase):

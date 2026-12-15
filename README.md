@@ -52,6 +52,23 @@ Share a run by its seed: `deepdelve --seed 1234` builds the same dungeon for eve
 ### Daily dungeon and leaderboard
 
 `deepdelve --daily` gives everyone the same dungeon for the day (it changes at midnight UTC).
+
+### Co-op (two players, one keyboard)
+
+Run `deepdelve` and pick **Co-op: one device** from the menu, or start it directly with `deepdelve --coop`
+(add `--daily` for the daily dungeon). Each round both players pick one action, then the monsters move.
+
+| | Player 1 (`@`) | Player 2 (`&`) |
+|---|---|---|
+| Move | `w a s d` | arrow keys |
+| Diagonals | `q e z c` | numpad `7 9 1 3` |
+| Wait | `f` | `0` or Enter |
+| Potion | `r` | `p` |
+
+The 5 keys are shared, and to go down you both have to be next to the stairs. If one of you falls, the
+other can carry on: take the stairs and the fallen player gets back up with half health. The run ends
+when you both fall. Co-op runs go on their own leaderboard, as "You + Partner". Online co-op with a room code is
+planned.
 When you die, press `s` to submit your run to the
 [leaderboard](https://stxrmoni.github.io/deepdelve/leaderboard/).
 

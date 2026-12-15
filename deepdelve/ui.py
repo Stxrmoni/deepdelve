@@ -290,11 +290,14 @@ def get_account(win, claim, recover, name: str = "") -> tuple[str, str] | None:
 def death_screen(win, g: Game, submit=leaderboard.submit, claim=leaderboard.claim_name,
                  recover=leaderboard.recover_name) -> bool:
     """Returns True to play again."""
+    coop = g.mode == "coop"
     lines = [
-        "YOU DIED",
+        "BOTH FALLEN" if coop else "YOU DIED",
         "",
-        f"Killed by a {g.killed_by} at {depth_label(g.depth)}.",
-        f"Kills: {g.kills}    Turns: {g.turns}    Seed: {g.seed}"
+        (f"{g.players[0].name} and {g.players[1].name} fell at {depth_label(g.depth)}, "
+         f"to a {g.killed_by}.") if coop
+        else f"Killed by a {g.killed_by} at {depth_label(g.depth)}.",
+        f"Kills: {g.kills}    {'Rounds' if coop else 'Turns'}: {g.turns}    Seed: {g.seed}"
         + ("    DAILY " + g.daily_date if g.daily_date else ""),
         "",
         "[r] descend again    [q] quit",
@@ -469,30 +472,6 @@ def choose_round(win, g: CoopGame) -> dict | None:
     return chosen
 
 
-def coop_death_screen(win, g: CoopGame) -> bool:
-    """Returns True to play again."""
-    a, b = g.players
-    lines = [
-        "BOTH FALLEN",
-        "",
-        f"{a.name} and {b.name} fell at {depth_label(g.depth)}, to a {g.killed_by}.",
-        f"Kills: {g.kills}    Rounds: {g.turns}    Seed: {g.seed}"
-        + ("    DAILY " + g.daily_date if g.daily_date else ""),
-        "",
-        "[r] descend again    [q] quit",
-    ]
-    while True:
-        win.erase()
-        for i, line in enumerate(lines):
-            put(win, 2 + i, 4, line, curses.color_pair(C_DANGER) | curses.A_BOLD if i == 0 else 0)
-        win.refresh()
-        k = win.getch()
-        if k in (ord("r"), ord("R")):
-            return True
-        if k in (ord("q"), ord("Q"), 27):
-            return False
-
-
 def play_coop(win, g: CoopGame) -> bool:
     """Play one co-op run. Returns True if the players want another."""
     show_text(win, COOP_HELP)
@@ -503,7 +482,7 @@ def play_coop(win, g: CoopGame) -> bool:
         g.play_round(lambda i: chosen[i])
         if g.dead:
             draw_coop(win, g, {})
-            return coop_death_screen(win, g)
+            return death_screen(win, g)
 
 
 def next_coop(g: CoopGame) -> CoopGame:
