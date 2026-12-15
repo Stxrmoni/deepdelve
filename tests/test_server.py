@@ -42,6 +42,38 @@ class ServerTests(PocketBaseTestCase):
         self.assertEqual((rec["status"], rec["actions"], rec["daily_date"]),
                          ("pending", ".", "2026-12-16"))
 
+    def test_end_to_end_with_verifier(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        from deepdelve import __version__
+        from tools import verify_runs
+
+        honest = Game(seed=12)
+        for _ in range(3):
+            honest.wait()
+        self.assertTrue(submit(honest, "Honest", None, url=URL)[0])
+        cheat = Game(seed=13)
+        cheat.wait()
+        cheat.depth = 7  # claims 700m without getting there
+        self.assertTrue(submit(cheat, "Cheater", None, url=URL)[0])
+
+        from .pbtest import ADMIN
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "lb.json"
+            env = {"PB_URL": URL, "PB_ADMIN_EMAIL": ADMIN[0], "PB_ADMIN_PASSWORD": ADMIN[1]}
+            self.assertEqual(verify_runs.main(["--out", str(out), "--cache", d], env=env), 0)
+            names = [r["name"] for r in json.loads(out.read_text())
+                     ["versions"][__version__]["all_time"]]
+        self.assertIn("Honest", names)
+        self.assertNotIn("Cheater", names)
+        _, data = request("GET", RUNS + "?filter=(seed=13)", token=self.token)
+        self.assertEqual((data["items"][0]["status"], data["items"][0]["reason"]),
+                         ("rejected", "claim mismatch"))
+        _, data = request("GET", RUNS + '?filter=(status="pending")', token=self.token)
+        self.assertEqual(data["items"], [])
+
     def test_rate_limit_on_creating_runs(self):
         status, data = request("GET", "/api/settings", token=self.token)
         self.assertEqual(status, 200)
