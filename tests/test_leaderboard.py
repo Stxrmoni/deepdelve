@@ -61,6 +61,15 @@ class PayloadTests(unittest.TestCase):
         p = build_payload(g, "Star", None)
         self.assertEqual((p["mode"], p["partner"], p["claimed_turns"]), ("coop", "Bob", 0))
 
+    def test_partner_is_whoever_is_not_the_account(self):
+        from deepdelve.coop import CoopGame
+        for names, account, partner in [(("Star", "Bob"), "Star", "Bob"),
+                                        (("Bob", "Star"), "Star", "Bob"),
+                                        (("Bob", "Cy"), "Star", "Cy"),
+                                        (("star", "Bob"), "Star", "Bob")]:
+            p = build_payload(CoopGame(9, names=names), account, None)
+            self.assertEqual(p["partner"], partner, names)
+
     def test_payload_daily_date(self):
         self.assertEqual(build_payload(played_game(), "T", "2026-12-16")["daily_date"], "2026-12-16")
 

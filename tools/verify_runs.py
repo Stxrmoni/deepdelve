@@ -183,9 +183,13 @@ def _ranked(runs: list[dict], coop: bool = False) -> list[dict]:
     seen, rows = set(), []
     for r in order:
         label = f"{r['name']} + {r.get('partner', '')}" if coop else r["name"]
-        if label.lower() in seen:
+        # One row per player; for co-op also one per pair, whichever way round they list it.
+        marks = {r["name"].lower()}
+        if coop:
+            marks.add("|".join(sorted((r["name"].lower(), (r.get("partner") or "").lower()))))
+        if marks & seen:
             continue
-        seen.add(label.lower())
+        seen |= marks
         rows.append({"name": label, "depth": r["verified_depth"], "turns": r["claimed_turns"],
                      "seed": r["seed"], "date": r["created"][:10]})
         if len(rows) == TOP:

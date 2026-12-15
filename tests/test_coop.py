@@ -79,6 +79,30 @@ class RoundTests(unittest.TestCase):
         self.assertIsNone(g.refusal(0, "."))
 
 
+class RefusalFeedbackTests(unittest.TestCase):
+    def test_second_players_blocked_move_says_why(self):
+        g = CoopGame(1, names=("Star", "Bob"))
+        a, b = g.players
+        for x in range(3, 9):
+            for y in range(3, 9):
+                g.level.tiles[y][x] = "."
+        g.monsters, g.items = [], {}
+        a.x, a.y, b.x, b.y = 5, 5, 6, 6
+        # Both are allowed when picked: Star south into (5,6), Bob west into (5,6).
+        # Star moves first, so Bob's move is blocked.
+        self.assertIsNone(g.refusal(1, "h"))
+        g.messages.clear()
+        rounds(g, ["jh"])
+        self.assertEqual(((a.x, a.y), (b.x, b.y)), ((5, 6), (6, 6)))
+        self.assertIn("Star is in the way.", g.messages)
+
+    def test_item_never_spawns_under_a_start_cell(self):
+        for seed in range(1500):
+            g = CoopGame(seed)
+            for p in g.players:
+                self.assertNotIn((p.x, p.y), g.items, seed)
+
+
 class DeathAndStairsTests(unittest.TestCase):
     def setUp(self):
         self.g = CoopGame(7, names=("Star", "Bob"))

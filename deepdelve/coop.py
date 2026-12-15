@@ -108,6 +108,10 @@ class CoopGame(Game):
             x, y = cells.pop()
             self.monsters.append(Monster(kind, x, y, hp, dmg))
 
+    def _free_cells(self) -> list[tuple[int, int]]:
+        taken = {(p.x, p.y) for p in self.players}
+        return [c for c in super()._free_cells() if c not in taken]
+
     def update_fov(self) -> None:
         self.visible = set()
         r = SIGHT_RADIUS
@@ -176,8 +180,11 @@ class CoopGame(Game):
 
     def _apply(self, i: int, c: str) -> bool:
         """Do player i's action. Returns True if it took everyone downstairs."""
-        if self.refusal(i, c) is not None:
-            return False  # does nothing (the screen never sends these)
+        why = self.refusal(i, c)
+        if why is not None:
+            # Player 1 acting first can make player 2's picked action pointless.
+            self.log(why)
+            return False
         p = self.players[i]
         if c == ".":
             return False

@@ -148,6 +148,14 @@ def recover_name(name: str, code: str, url: str | None = None,
     return True, "Recovery sent. If the code is right, the name is yours within ~15 minutes.", key
 
 
+def _partner(game, account: str) -> str:
+    """The co-op player who isn't the account holder ('' for solo)."""
+    if getattr(game, "mode", "solo") != "coop":
+        return ""
+    first, second = (p.name for p in game.players)
+    return first if second.lower() == account.lower() else second
+
+
 def build_payload(game, name: str, daily_date: str | None, key: str = "") -> dict:
     return {
         "name": name,
@@ -160,7 +168,7 @@ def build_payload(game, name: str, daily_date: str | None, key: str = "") -> dic
         "version": __version__,
         "status": "pending",
         "mode": getattr(game, "mode", "solo"),
-        "partner": game.players[1].name if getattr(game, "mode", "solo") == "coop" else "",
+        "partner": _partner(game, name),
     }
 
 

@@ -434,13 +434,17 @@ def draw_coop(win, g: CoopGame, chosen: dict) -> None:
             if lit and pos in g.items:
                 glyph, attr = COOP_ITEM_GLYPHS[g.items[pos]]
                 put(win, top + sy, sx, glyph, attr())
+    # Fallen first, then monsters, then the living: nothing alive is ever hidden by a body.
+    for i, p in enumerate(g.players):
+        if p.dead:
+            put(win, top + p.y - oy, p.x - ox, "x", curses.color_pair(colours[i]) | curses.A_BOLD)
     for m in g.monsters:
         if (m.x, m.y) in g.visible:
             put(win, top + m.y - oy, m.x - ox, m.kind.glyph,
                 curses.color_pair(C_MONSTER) | curses.A_BOLD)
     for i, p in enumerate(g.players):
-        put(win, top + p.y - oy, p.x - ox, "x" if p.dead else p.glyph,
-            curses.color_pair(colours[i]) | curses.A_BOLD)
+        if not p.dead:
+            put(win, top + p.y - oy, p.x - ox, p.glyph, curses.color_pair(colours[i]) | curses.A_BOLD)
     for i, msg in enumerate(g.messages[-3:]):
         put(win, h - 3 + i, 1, msg)
     win.refresh()

@@ -96,6 +96,22 @@ class CoopUITests(unittest.TestCase):
         for text in ("Star", "Bob", "@", "&", "[ready]", "KEYS: 0/5"):
             self.assertIn(text, screen)
 
+    def test_fallen_marker_never_hides_a_living_player(self):
+        g = CoopGame(1, names=("Star", "Bob"))
+        a, b = g.players
+        b.dead = True
+        b.x, b.y = a.x, a.y  # standing on your partner's body is allowed
+        cells = {}
+
+        class Painter(FakeWin):
+            def addstr(self, y, x, text, attr=0):
+                for k, ch in enumerate(text):
+                    cells[(y, x + k)] = ch  # later paints win, as on a real terminal
+
+        ui.draw_coop(Painter([]), g, {})
+        self.assertIn("@", cells.values())
+        self.assertNotIn("x", [ch for pos, ch in cells.items() if pos[0] >= 3])
+
     def test_draw_shows_a_fallen_player(self):
         g = CoopGame(1, names=("Star", "Bob"))
         g.players[1].dead = True

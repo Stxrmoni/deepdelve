@@ -197,6 +197,16 @@ def row(name, depth, turns, version="26.1", daily_date="", created="2026-12-16 1
 
 
 class CoopBoardTests(unittest.TestCase):
+    def test_one_submitter_gets_one_coop_row(self):
+        rows = [row("A", 5, 10, mode="coop", partner=p) for p in ("x", "y", "z")]
+        board = build_boards(rows, "2026-12-16", current="26.1")["versions"]["26.1"]["coop"]
+        self.assertEqual(len(board["all_time"]), 1)
+
+    def test_same_pair_either_way_round_is_one_row(self):
+        rows = [row("A", 5, 10, mode="coop", partner="B"), row("B", 4, 10, mode="coop", partner="a")]
+        board = build_boards(rows, "2026-12-16", current="26.1")["versions"]["26.1"]["coop"]
+        self.assertEqual([r["name"] for r in board["all_time"]], ["A + B"])
+
     def test_coop_has_its_own_board(self):
         boards = build_boards(
             [row("A", 5, 90), row("A", 2, 50, mode="coop", partner="B"),
@@ -204,8 +214,9 @@ class CoopBoardTests(unittest.TestCase):
              row("A", 1, 10, mode="solo")], "2026-12-16", current="26.1")
         v = boards["versions"]["26.1"]
         self.assertEqual([r["name"] for r in v["all_time"]], ["A"])
+        # one row per player: A's best co-op run is the one with B
         self.assertEqual([(r["name"], r["depth"]) for r in v["coop"]["all_time"]],
-                         [("A + B", 4), ("A + C", 3)])
+                         [("A + B", 4)])
 
     def test_coop_daily_only_today(self):
         boards = build_boards(
