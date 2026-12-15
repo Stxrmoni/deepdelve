@@ -149,30 +149,118 @@ BACKSPACE_KEYS = (8, 127, curses.KEY_BACKSPACE)
 NAME_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
 
 
-def ask_name(win, current: str) -> str | None:
-    """Prompt for a leaderboard name. Returns None if cancelled with Esc."""
-    name = current
-    hint = "Letters, numbers, _ and -, up to 16. Enter to save, Esc to cancel."
+def text_entry(win, title: str, value: str, hint: str, allowed: set, max_len: int,
+               accept=lambda v: True, refusal: str = "") -> str | None:
+    """A one-line text box. Enter returns the text if `accept` likes it; Esc returns None."""
     while True:
         win.erase()
-        put(win, 2, 4, "LEADERBOARD NAME", curses.A_BOLD)
-        put(win, 4, 4, "> " + name + "_")
+        put(win, 2, 4, title, curses.A_BOLD)
+        put(win, 4, 4, "> " + value + "_")
         put(win, 6, 4, hint)
         win.refresh()
         k = win.getch()
         if k == 27:
             return None
         if k in ENTER_KEYS:
-            if leaderboard.valid_name(name):
-                return name
-            hint = "That name can't be used. Try another, or Esc to cancel."
+            if accept(value):
+                return value
+            hint = refusal
         elif k in BACKSPACE_KEYS:
-            name = name[:-1]
-        elif 0 <= k < 256 and chr(k) in NAME_CHARS and len(name) < 16:
-            name += chr(k)
+            value = value[:-1]
+        elif 0 <= k < 256 and chr(k) in allowed and len(value) < max_len:
+            value += chr(k)
 
 
-def death_screen(win, g: Game, submit=leaderboard.submit) -> bool:
+def ask_name(win, current: str, hint: str | None = None) -> str | None:
+    """Prompt for a leaderboard name. Returns None if cancelled with Esc."""
+    return text_entry(win, "LEADERBOARD NAME", current,
+                      hint or "Letters, numbers, _ and -, up to 16. Enter to save, Esc to cancel.",
+                      NAME_CHARS, 16, leaderboard.valid_name,
+                      "That name can't be used. Try another, or Esc to cancel.")
+
+
+def message(win, lines: list[str]) -> None:
+    """Show a few lines and wait for any key."""
+    win.erase()
+    for i, line in enumerate(lines + ["", "Press any key."]):
+        put(win, 2 + i, 4, line, curses.A_BOLD if i == 0 else 0)
+    win.refresh()
+    win.getch()
+
+
+def show_recovery_code(win, code: str) -> None:
+    """Show the recovery code once. Only Enter moves on, so it can't be skipped by accident."""
+    lines = [
+        "YOUR NAME IS YOURS",
+        "",
+        "Your recovery code:",
+        "",
+        "    " + code,
+        "",
+        "Write it down. It's the only way to use this name on another computer,",
+        "and it won't be shown again.",
+        "",
+        "Press Enter when you've saved it.",
+    ]
+    while True:
+        win.erase()
+        for i, line in enumerate(lines):
+            attr = curses.A_BOLD if i in (0, 4) else 0
+            if i == 4:
+                attr |= curses.color_pair(C_KEY)
+            put(win, 2 + i, 4, line, attr)
+        win.refresh()
+        if win.getch() in ENTER_KEYS:
+            return
+
+
+def get_account(win, claim, recover) -> tuple[str, str] | None:
+    """Claim a name (or recover one) and save it. Returns (name, key), or None if not set up."""
+    name, hint = "", None
+    while True:
+        name = ask_name(win, name, hint)
+        if name is None:
+            return None
+        status, key, code = claim(name)
+        if status == "offline":
+            message(win, ["COULDN'T REACH THE LEADERBOARD",
+                          "Check your internet and press s to try again."])
+            return None
+        if status == "ok":
+            leaderboard.save_config({**leaderboard.load_config(), "name": name, "key": key})
+            show_recovery_code(win, code)
+            return name, key
+        # taken
+        win.erase()
+        put(win, 2, 4, f"{name} IS TAKEN", curses.A_BOLD)
+        put(win, 4, 4, "[r] it's mine: enter my recovery code")
+        put(win, 5, 4, "[n] pick another name")
+        put(win, 6, 4, "[Esc] cancel")
+        win.refresh()
+        while True:
+            k = win.getch()
+            if k in (ord("r"), ord("R"), ord("n"), ord("N"), 27):
+                break
+        if k == 27:
+            return None
+        if k in (ord("n"), ord("N")):
+            hint = f"{name} is taken. Pick another name."
+            continue
+        entered = text_entry(win, f"RECOVER {name}", "",
+                             "Type the code you saved (like ABCD-2345-EFGH). Esc to go back.",
+                             set(leaderboard.CODE_ALPHABET + leaderboard.CODE_ALPHABET.lower()
+                                 + "- "), 16)
+        if entered is None:
+            continue
+        ok, msg, new_key = recover(name, leaderboard.normalise_code(entered))
+        message(win, ["RECOVERY SENT" if ok else "RECOVERY FAILED", msg])
+        if ok:
+            leaderboard.save_config({**leaderboard.load_config(), "name": name, "key": new_key})
+            return name, new_key
+
+
+def death_screen(win, g: Game, submit=leaderboard.submit, claim=leaderboard.claim_name,
+                 recover=leaderboard.recover_name) -> bool:
     """Returns True to play again."""
     lines = [
         "YOU DIED",
@@ -197,18 +285,17 @@ def death_screen(win, g: Game, submit=leaderboard.submit) -> bool:
             return False
         if k in (ord("s"), ord("S")) and not submitted:
             cfg = leaderboard.load_config()
-            name = cfg.get("name", "")
-            if not leaderboard.valid_name(name):
-                name = ask_name(win, "")
-                if name is None:
+            name, key = cfg.get("name", ""), cfg.get("key", "")
+            if not (leaderboard.valid_name(name) and key):
+                account = get_account(win, claim, recover)
+                if account is None:
                     continue
-                cfg["name"] = name
-                leaderboard.save_config(cfg)
+                name, key = account
             submit_line = "Submitting..."
             win.erase()
             put(win, 2, 4, submit_line)
             win.refresh()
-            submitted, submit_line = submit(g, name, g.daily_date)
+            submitted, submit_line = submit(g, name, g.daily_date, key=key)
             if not submitted:
                 submit_line += "  [s] try again"
 
