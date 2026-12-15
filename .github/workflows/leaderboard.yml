@@ -1,0 +1,78 @@
+# Verifies submitted runs and publishes the site (docs/ + leaderboard.json) to GitHub Pages.
+#
+# Needs repository secrets PB_URL, PB_ADMIN_EMAIL and PB_ADMIN_PASSWORD (see server/README.md).
+# Without them it still publishes the site, with an empty leaderboard.
+# Pages must be set to deploy from GitHub Actions (Settings -> Pages -> Source).
+name: leaderboard
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.changed.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # older versions' runs are re-played from their release tags
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify new runs and build the boards
+        id: verify
+        continue-on-error: true # server off? keep the last published boards
+        env:
+          PB_URL: ${{ secrets.PB_URL }}
+          PB_ADMIN_EMAIL: ${{ secrets.PB_ADMIN_EMAIL }}
+          PB_ADMIN_PASSWORD: ${{ secrets.PB_ADMIN_PASSWORD }}
+        run: python tools/verify_runs.py --out docs/leaderboard.json
+
+      - name: Decide whether to publish
+        id: changed
+        if: steps.verify.outcome == 'success'
+        env:
+          EVENT: ${{ github.event_name }}
+          LIVE: https://stxrmoni.github.io/deepdelve/leaderboard.json
+        run: |
+          if [ "$EVENT" != "schedule" ]; then echo "publish=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          curl -fsSL "$LIVE" -o /tmp/live.json || echo '{}' > /tmp/live.json
+          python - <<'EOF' >> "$GITHUB_OUTPUT"
+          import json
+          strip = lambda d: {k: v for k, v in d.items() if k != "updated"}
+          new = json.load(open("docs/leaderboard.json"))
+          live = json.load(open("/tmp/live.json"))
+          print("publish=" + ("true" if strip(new) != strip(live) else "false"))
+          EOF
+
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.changed.outputs.publish == 'true'
+        with:
+          path: docs
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

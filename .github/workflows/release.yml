@@ -1,6 +1,6 @@
 name: windows-exe
 
-# Push a tag like v0.2.0 to build DeepDelve.exe and publish it as a GitHub Release.
+# Push a tag like v26.1 (year.update) to build DeepDelve.exe and publish it as a GitHub Release.
 # Run it by hand (Actions tab -> windows-exe -> Run workflow) to just build the .exe as an artifact.
 on:
   push:

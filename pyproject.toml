@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "deepdelve"
-version = "0.2.0"
+version = "26.1"
 description = "A terminal dungeon crawler: find 5 keys, take the stairs, go deeper."
 readme = "README.md"
 license = { text = "MIT" }

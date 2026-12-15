@@ -110,6 +110,19 @@ game, run the command below. The GIF step needs Pillow (`pip install pillow`).
 python3 tools/replay.py --seed 5
 ```
 
+### Versions
+
+Versions are numbered `year.update`: `26.1` is the first update of 2026, then `26.2`, and so on,
+with `27.1` starting 2027. Release a version by pushing a tag such as `v26.1`. Always tag
+releases: the leaderboard re-plays each version's runs using that version's tagged code.
+
+### Leaderboard
+
+Runs are recorded as one character per command (`deepdelve/runlog.py`), and
+`tools/verify_runs.py` re-plays them. The server is a small PocketBase app. To run it locally or
+host it, see [`server/README.md`](server/README.md). The integration tests in
+`tests/test_server.py` start a throwaway PocketBase if one is installed, and skip otherwise.
+
 ## License
 
 MIT
