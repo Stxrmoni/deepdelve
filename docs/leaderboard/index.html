@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deep Delve leaderboard</title>
+<meta name="description" content="The deepest verified runs in Deep Delve, a terminal dungeon crawler.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Pirata+One&family=Spline+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0f0d12;--stone:#1b1820;--edge:#2e2935;--ink:#e8e2d6;--muted:#a39b8f;--torch:#f2a93b}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:radial-gradient(ellipse at 50% 0,#2a1f18 0,var(--bg) 60%) fixed,var(--bg);color:var(--ink);font:16px/1.55 "Spline Sans",system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:32px 18px 56px}
+h1{font:400 clamp(38px,7vw,52px)/1.05 "Pirata One",serif;margin:0;color:var(--torch);text-shadow:0 0 24px #f2a93b55}
+h2{font:400 28px/1.2 "Pirata One",serif;margin:0;color:var(--ink)}
+header p,.sub{margin:4px 0 0;color:var(--muted);font-size:15px}
+nav{display:flex;flex-wrap:wrap;gap:6px 18px;margin:14px 0 26px;font-size:15px}
+a{color:var(--torch)}
+.bar{display:flex;align-items:center;gap:10px;margin-bottom:22px}
+label{color:var(--muted);font-size:15px}
+select,button{font:600 15px "Spline Sans",sans-serif;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--edge);background:#26222c;color:var(--ink);cursor:pointer}
+button.copy{min-height:36px;padding:0 10px;font-size:13px}
+select:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--torch);outline-offset:2px}
+section{background:var(--stone);border:1px solid var(--edge);border-radius:14px;padding:18px 16px 10px;margin-bottom:22px}
+.head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 14px;margin-bottom:10px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{text-align:left;color:var(--muted);font-weight:400;font-size:13px;padding:6px 6px;border-bottom:1px solid var(--edge)}
+td{padding:8px 6px;border-bottom:1px solid #26222c;vertical-align:middle}
+tr:last-child td{border-bottom:0}
+td.rank{color:var(--muted);width:2.2em;font-family:"JetBrains Mono",monospace}
+td.name{font-weight:600;overflow-wrap:anywhere}
+td.depth{color:var(--torch);font:700 15px "JetBrains Mono",monospace;white-space:nowrap}
+td.num,td.seed{font-family:"JetBrains Mono",monospace;color:var(--muted);white-space:nowrap}
+tr.top1 td.rank{color:#ffd34d}
+.empty{color:var(--muted);padding:6px 2px 14px;margin:0}
+code{white-space:nowrap;font:14px "JetBrains Mono",monospace;background:#07060a;border-radius:6px;padding:2px 6px;color:var(--ink)}
+footer{color:var(--muted);font-size:14px}
+@media (max-width:520px){.hide-sm{display:none}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Deep Delve leaderboard</h1>
+  <p>The deepest runs, re-played from their keypresses before they count.</p>
+</header>
+<nav>
+  <a href="../">&larr; Watch a run</a>
+  <a href="https://starmoney.itch.io/deep-delve">Play on itch.io</a>
+  <a href="https://github.com/Stxrmoni/deepdelve">Source on GitHub</a>
+</nav>
+
+<div class="bar">
+  <label for="ver">Version</label>
+  <select id="ver"></select>
+</div>
+
+<section aria-labelledby="daily-h">
+  <div class="head">
+    <h2 id="daily-h">Today's daily</h2>
+    <span class="sub" id="daily-info"></span>
+  </div>
+  <div id="daily"></div>
+</section>
+
+<section aria-labelledby="all-h">
+  <div class="head"><h2 id="all-h">All time</h2></div>
+  <div id="all"></div>
+</section>
+
+<footer>
+  <p>Play today's daily with <code>deepdelve --daily</code>. When you die, press <code>s</code> to submit.
+  Each version keeps its own board, and older versions can be downloaded from
+  <a href="https://github.com/Stxrmoni/deepdelve/releases">Releases</a>.</p>
+  <p id="updated"></p>
+</footer>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let data = null;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function depthLabel(d) { return d === 0 ? "Entrance" : (d * 100) + "m"; }
+
+function copyButton(seed) {
+  const b = el("button", "copy", "Copy");
+  b.type = "button";
+  b.setAttribute("aria-label", "Copy seed " + seed);
+  b.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(String(seed));
+      b.textContent = "Copied";
+    } catch (e) {
+      b.textContent = "Can't copy";
+    }
+    setTimeout(() => { b.textContent = "Copy"; }, 1500);
+  });
+  return b;
+}
+
+function table(rows, emptyText) {
+  if (!rows || rows.length === 0) {
+    const p = el("p", "empty", emptyText + " Be the first: ");
+    p.appendChild(el("code", "", "deepdelve --daily"));
+    return p;
+  }
+  const t = el("table");
+  const head = el("tr");
+  [["#", ""], ["Name", ""], ["Depth", ""], ["Turns", "hide-sm"], ["Seed", ""]]
+    .forEach(([h, c]) => head.appendChild(el("th", c, h)));
+  t.appendChild(el("thead")).appendChild(head);
+  const body = t.appendChild(el("tbody"));
+  rows.forEach((r, i) => {
+    const tr = el("tr", i === 0 ? "top1" : "");
+    tr.appendChild(el("td", "rank", String(i + 1)));
+    tr.appendChild(el("td", "name", String(r.name)));
+    tr.appendChild(el("td", "depth", depthLabel(Number(r.depth))));
+    tr.appendChild(el("td", "num hide-sm", String(r.turns)));
+    const seed = el("td", "seed");
+    seed.appendChild(el("span", "hide-sm", String(r.seed) + " "));
+    seed.appendChild(copyButton(r.seed));
+    tr.appendChild(seed);
+    body.appendChild(tr);
+  });
+  return t;
+}
+
+function show(version) {
+  const v = (data && data.versions && data.versions[version]) || null;
+  const daily = v ? v.daily : null;
+  $("daily-info").textContent = daily ? daily.date + " (UTC) · seed " + daily.seed : "";
+  $("daily").replaceChildren(table(daily && daily.runs,
+    "No daily runs yet."));
+  $("all").replaceChildren(table(v && v.all_time,
+    "No runs yet."));
+}
+
+function render() {
+  const sel = $("ver");
+  const versions = data && data.versions ? Object.keys(data.versions) : [];
+  sel.replaceChildren(...versions.map((v) => {
+    const o = el("option", "", v === data.current ? v + " (latest)" : v);
+    o.value = v;
+    return o;
+  }));
+  sel.disabled = versions.length < 2;
+  sel.parentElement.hidden = versions.length === 0;
+  const wanted = new URLSearchParams(location.search).get("v");
+  sel.value = versions.includes(wanted) ? wanted : (data && data.current) || versions[0] || "";
+  show(sel.value);
+  if (data && data.updated) {
+    $("updated").textContent = "Updated " + new Date(data.updated).toLocaleString() + ".";
+  }
+}
+
+$("ver").addEventListener("change", (e) => {
+  const url = new URL(location.href);
+  url.searchParams.set("v", e.target.value);
+  history.replaceState(null, "", url);
+  show(e.target.value);
+});
+
+fetch("../leaderboard.json", {cache: "no-cache"})
+  .then((r) => (r.ok ? r.json() : null))
+  .catch(() => null)
+  .then((d) => { data = d; render(); });
+</script>
+</body>
+</html>

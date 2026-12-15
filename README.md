@@ -7,6 +7,8 @@ A terminal dungeon crawler about going **down**.
 **[▶ Watch a full run in your browser](https://stxrmoni.github.io/deepdelve/)**: a bot plays from the
 Entrance down to 700m, with every frame drawn by the game itself.
 
+**[🏆 Leaderboard](https://stxrmoni.github.io/deepdelve/leaderboard/)**: the deepest verified runs, all time and today's daily.
+
 Every level is a freshly generated cave. Find the **5 keys** hidden in its rooms, carry them to the
 sealed **staircase**, and descend another 100 metres. The Entrance is quiet. Below it, things get
 worse with every step. There is no bottom. How deep can you get?
@@ -46,6 +48,18 @@ python3 -m deepdelve
 On Windows, use `python` instead of `python3`, and run `pip install windows-curses` once first.
 
 Share a run by its seed: `deepdelve --seed 1234` builds the same dungeon for everyone.
+
+### Daily dungeon and leaderboard
+
+`deepdelve --daily` gives everyone the same dungeon for the day (it changes at midnight UTC).
+When you die, press `s` to submit your run to the
+[leaderboard](https://stxrmoni.github.io/deepdelve/leaderboard/). You pick a name the first time,
+and the game remembers it.
+
+Only your name, the seed and your keypresses are sent. The leaderboard re-plays your keypresses
+with the real game before a run counts, so it can't be faked. New runs show up within about 15
+minutes. Every version keeps its own board, so you can download an older version from
+[Releases](https://github.com/Stxrmoni/deepdelve/releases) and play for its board.
 
 ## Controls
 
