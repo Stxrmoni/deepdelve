@@ -64,9 +64,18 @@ def scaled_stats(kind: MonsterKind, depth: int) -> tuple[int, int]:
     return hp, dmg
 
 
+# One character per direction, used to record runs so they can be re-played.
+_DIR_KEY = {
+    (-1, 0): "h", (0, 1): "j", (0, -1): "k", (1, 0): "l",
+    (-1, -1): "y", (1, -1): "u", (-1, 1): "b", (1, 1): "n",
+}
+
+
 class Game:
-    def __init__(self, seed: int | None = None):
+    def __init__(self, seed: int | None = None, daily_date: str | None = None):
         self.seed = seed if seed is not None else random.randrange(2**32)
+        self.daily_date = daily_date
+        self.actions = ""  # every command, in order; see deepdelve.runlog
         self.rng = random.Random(self.seed)
         self.depth = 0
         self.max_hp = 20
@@ -179,8 +188,12 @@ class Game:
 
     def move_player(self, dx: int, dy: int) -> bool:
         """Try to move or attack. Returns True if a turn was spent."""
+        key = _DIR_KEY.get((dx, dy))
+        if key is None:
+            raise ValueError(f"not a direction: {(dx, dy)}")
         if self.dead:
             return False
+        self.actions += key
         nx, ny = self.px + dx, self.py + dy
         target = self.monster_at(nx, ny)
         if target:
@@ -202,11 +215,13 @@ class Game:
 
     def wait(self) -> None:
         if not self.dead:
+            self.actions += "."
             self._end_turn()
 
     def drink_potion(self) -> bool:
         if self.dead:
             return False
+        self.actions += "p"
         if self.potions <= 0:
             self.log("You have no potions.")
             return False
