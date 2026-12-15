@@ -80,7 +80,7 @@ class PocketBaseTestCase(unittest.TestCase):
         status, settings = request("GET", "/api/settings", token=cls.token)
         assert status == 200, settings
         cls.rate_limits = settings["rateLimits"]
-        lifted = [dict(r, maxRequests=10000) if r["label"] == "runs:create" else r
+        lifted = [dict(r, maxRequests=10000) if r["label"].endswith(":create") else r
                   for r in cls.rate_limits["rules"]]
         status, data = request("PATCH", "/api/settings",
                                {"rateLimits": {"enabled": True, "rules": lifted}}, token=cls.token)

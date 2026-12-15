@@ -99,3 +99,52 @@ class ServerTests(PocketBaseTestCase):
         self.assertTrue(limits["enabled"])
         rule = next(r for r in limits["rules"] if r["label"] == "runs:create")
         self.assertEqual((rule["maxRequests"], rule["duration"]), (10, 60))
+
+
+PLAYERS = "/api/collections/players/records"
+RECOVERIES = "/api/collections/recoveries/records"
+HASH = "a" * 64
+
+
+class AccountServerTests(PocketBaseTestCase):
+    def test_public_can_claim_a_name(self):
+        status, data = request("POST", PLAYERS, {"name": "Claimer", "key_hash": HASH,
+                                                 "recovery_hash": HASH})
+        self.assertEqual(status, 200, data)
+
+    def test_name_unique_ignoring_case(self):
+        self.assertEqual(request("POST", PLAYERS, {"name": "Unique", "key_hash": HASH,
+                                                   "recovery_hash": HASH})[0], 200)
+        self.assertEqual(request("POST", PLAYERS, {"name": "UNIQUE", "key_hash": HASH,
+                                                   "recovery_hash": HASH})[0], 400)
+
+    def test_bad_hash_refused(self):
+        self.assertEqual(request("POST", PLAYERS, {"name": "Hashy", "key_hash": "nope",
+                                                   "recovery_hash": HASH})[0], 400)
+
+    def test_public_cannot_read_or_change_players(self):
+        self.assertEqual(request("GET", PLAYERS)[0], 403)
+        _, data = request("POST", PLAYERS, {"name": "Victim", "key_hash": HASH,
+                                            "recovery_hash": HASH})
+        self.assertIn(request("PATCH", f"{PLAYERS}/{data['id']}", {"key_hash": "b" * 64})[0],
+                      (403, 404))
+
+    def test_public_can_ask_for_recovery_but_not_read_them(self):
+        status, data = request("POST", RECOVERIES, {"name": "Someone", "code": "ABCD2345EFGH",
+                                                    "new_key_hash": HASH, "status": "pending"})
+        self.assertEqual(status, 200, data)
+        self.assertEqual(request("POST", RECOVERIES, {"name": "Someone", "code": "ABCD2345EFGH",
+                                                      "new_key_hash": HASH,
+                                                      "status": "applied"})[0], 400)
+        self.assertEqual(request("GET", RECOVERIES)[0], 403)
+
+    def test_runs_accept_a_key(self):
+        status, data = request("POST", RUNS, payload(key="c" * 64))
+        self.assertEqual(status, 200, data)
+        _, rec = request("GET", f"{RUNS}/{data['id']}", token=self.token)
+        self.assertEqual(rec.get("key"), "c" * 64)
+
+    def test_account_rate_limits(self):
+        rules = {r["label"]: r for r in self.rate_limits["rules"]}
+        for label in ("players:create", "recoveries:create"):
+            self.assertEqual((rules[label]["maxRequests"], rules[label]["duration"]), (5, 60))
