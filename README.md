@@ -58,7 +58,8 @@ When you die, press `s` to submit your run to the
 The first time you submit, you claim a name. Each name has one owner, and `Star` and `star`
 count as the same name. The game then shows you a **recovery code, once**. Write it down. To use
 your name on another computer, type the name there, choose "it's mine", and enter the code.
-Your old computer then stops counting for that name. There's no password or email. Your name's
+Your old computer then stops counting for that name. To switch names, or to try your code again if your runs
+stop showing up, press `n` on the death screen. There's no password or email. Your name's
 secret key is kept in `~/.deepdelve.json`.
 
 Only your name, your name's key, the seed and your keypresses are sent. The leaderboard re-plays your keypresses
