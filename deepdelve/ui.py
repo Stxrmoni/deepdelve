@@ -5,6 +5,7 @@ from __future__ import annotations
 import curses
 import random
 
+from . import leaderboard, runlog
 from .game import KEYS_NEEDED, Game, depth_label
 from .mapgen import STAIRS, WALL
 
@@ -90,7 +91,8 @@ def draw(win, g: Game) -> None:
     # HUD
     hp_frac = g.hp / g.max_hp
     hp_attr = curses.color_pair(C_DANGER if hp_frac <= 0.3 else C_POTION)
-    put(win, 0, 1, f"DEPTH: {depth_label(g.depth)}", curses.A_BOLD)
+    put(win, 0, 1, f"DEPTH: {depth_label(g.depth)}" + (" DAILY" if g.daily_date else ""),
+        curses.A_BOLD)
     put(win, 0, 22, f"HP: {g.hp}/{g.max_hp}", hp_attr | curses.A_BOLD)
     bar = int(round(10 * hp_frac))
     put(win, 0, 34, "[" + "#" * bar + "-" * (10 - bar) + "]", hp_attr)
@@ -142,19 +144,50 @@ def show_text(win, lines: list[str]) -> None:
     win.getch()
 
 
-def death_screen(win, g: Game) -> bool:
+ENTER_KEYS = (10, 13, curses.KEY_ENTER)
+BACKSPACE_KEYS = (8, 127, curses.KEY_BACKSPACE)
+NAME_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
+
+
+def ask_name(win, current: str) -> str | None:
+    """Prompt for a leaderboard name. Returns None if cancelled with Esc."""
+    name = current
+    hint = "Letters, numbers, _ and -, up to 16. Enter to save, Esc to cancel."
+    while True:
+        win.erase()
+        put(win, 2, 4, "LEADERBOARD NAME", curses.A_BOLD)
+        put(win, 4, 4, "> " + name + "_")
+        put(win, 6, 4, hint)
+        win.refresh()
+        k = win.getch()
+        if k == 27:
+            return None
+        if k in ENTER_KEYS:
+            if leaderboard.valid_name(name):
+                return name
+            hint = "That name can't be used. Try another, or Esc to cancel."
+        elif k in BACKSPACE_KEYS:
+            name = name[:-1]
+        elif 0 <= k < 256 and chr(k) in NAME_CHARS and len(name) < 16:
+            name += chr(k)
+
+
+def death_screen(win, g: Game, submit=leaderboard.submit) -> bool:
     """Returns True to play again."""
     lines = [
         "YOU DIED",
         "",
         f"Killed by a {g.killed_by} at {depth_label(g.depth)}.",
-        f"Kills: {g.kills}    Turns: {g.turns}    Seed: {g.seed}",
+        f"Kills: {g.kills}    Turns: {g.turns}    Seed: {g.seed}"
+        + ("    DAILY " + g.daily_date if g.daily_date else ""),
         "",
         "[r] descend again    [q] quit",
     ]
+    submit_line = "[s] submit to leaderboard"
+    submitted = False
     while True:
         win.erase()
-        for i, line in enumerate(lines):
+        for i, line in enumerate(lines + [submit_line]):
             put(win, 2 + i, 4, line, curses.color_pair(C_DANGER) | curses.A_BOLD if i == 0 else 0)
         win.refresh()
         k = win.getch()
@@ -162,16 +195,42 @@ def death_screen(win, g: Game) -> bool:
             return True
         if k in (ord("q"), ord("Q"), 27):
             return False
+        if k in (ord("s"), ord("S")) and not submitted:
+            cfg = leaderboard.load_config()
+            name = cfg.get("name", "")
+            if not leaderboard.valid_name(name):
+                name = ask_name(win, "")
+                if name is None:
+                    continue
+                cfg["name"] = name
+                leaderboard.save_config(cfg)
+            submit_line = "Submitting..."
+            win.erase()
+            put(win, 2, 4, submit_line)
+            win.refresh()
+            submitted = True
+            _, submit_line = submit(g, name, g.daily_date)
 
 
-def run(win, seed: int | None) -> None:
+def next_game(g: Game) -> Game:
+    """The run after `g`: daily mode replays the same dungeon, otherwise a new one."""
+    if g.daily_date:
+        return Game(g.seed, daily_date=g.daily_date)
+    return Game(random.randrange(2**32))
+
+
+def run(win, seed: int | None, daily: bool = False) -> None:
     try:
         curses.curs_set(0)
     except curses.error:
         pass  # not every console can hide the cursor
     init_colors()
     win.keypad(True)
-    g = Game(seed)
+    if daily:
+        today = runlog.today_utc()
+        g = Game(runlog.daily_seed(today), daily_date=today.isoformat())
+    else:
+        g = Game(seed)
     show_text(win, HELP)
     while True:
         draw(win, g)
@@ -189,6 +248,6 @@ def run(win, seed: int | None) -> None:
         if g.dead:
             draw(win, g)
             if death_screen(win, g):
-                g = Game(random.randrange(2**32))
+                g = next_game(g)
             else:
                 return

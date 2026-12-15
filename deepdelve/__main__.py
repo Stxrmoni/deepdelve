@@ -46,6 +46,8 @@ def main() -> None:
         description="Find 5 keys, take the stairs down, and see how deep you can get.",
     )
     parser.add_argument("--seed", type=int, help="seed for the dungeon generator")
+    parser.add_argument("--daily", action="store_true",
+                        help="play today's daily dungeon (same for everyone, UTC date)")
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--selftest", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -61,7 +63,7 @@ def main() -> None:
     from .ui import run
 
     try:
-        curses.wrapper(run, args.seed)
+        curses.wrapper(run, args.seed, args.daily)
     except Exception:
         # A double-clicked .exe closes its window on exit, so keep errors on screen.
         if getattr(sys, "frozen", False):
