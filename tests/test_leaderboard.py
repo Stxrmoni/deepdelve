@@ -1,0 +1,122 @@
+import io
+import json
+import os
+import tempfile
+import unittest
+import urllib.error
+from pathlib import Path
+from unittest import mock
+
+from deepdelve import __version__, leaderboard
+from deepdelve.game import Game
+from deepdelve.leaderboard import (build_payload, load_config, save_config, server_url, submit,
+                                   valid_name)
+
+
+def played_game():
+    g = Game(seed=9)
+    for _ in range(5):
+        g.wait()
+    return g
+
+
+class FakeResponse(io.BytesIO):
+    status = 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+class NameTests(unittest.TestCase):
+    def test_valid_name(self):
+        for ok in ["Starmoney", "a", "x_y-1", "A" * 16]:
+            self.assertTrue(valid_name(ok), ok)
+        for bad in ["", "A" * 17, "two words", "émile", "😀", "admin", "ADMIN", "xAdminx"]:
+            self.assertFalse(valid_name(bad), bad)
+
+
+class PayloadTests(unittest.TestCase):
+    def test_payload_fields(self):
+        g = played_game()
+        p = build_payload(g, "Tester", None)
+        self.assertEqual(set(p), {"name", "seed", "daily_date", "actions", "claimed_depth",
+                                  "claimed_turns", "version", "status"})
+        self.assertEqual(p["status"], "pending")
+        self.assertEqual(p["daily_date"], "")
+        self.assertEqual((p["seed"], p["actions"], p["claimed_depth"], p["claimed_turns"]),
+                         (9, ".....", 0, 5))
+        self.assertEqual(p["version"], __version__)
+
+    def test_payload_daily_date(self):
+        self.assertEqual(build_payload(played_game(), "T", "2026-12-16")["daily_date"], "2026-12-16")
+
+
+class SubmitTests(unittest.TestCase):
+    def test_submit_disabled_without_server(self):
+        opener = mock.Mock()
+        self.assertEqual(submit(played_game(), "T", None, url="", opener=opener),
+                         (False, "Leaderboard isn't set up yet."))
+        opener.assert_not_called()
+
+    def test_submit_offline(self):
+        def opener(req, timeout):
+            raise urllib.error.URLError("no route")
+        self.assertEqual(submit(played_game(), "T", None, url="http://x", opener=opener),
+                         (False, "Couldn't reach the leaderboard. Check your internet."))
+
+    def test_submit_timeout(self):
+        def opener(req, timeout):
+            raise TimeoutError()
+        self.assertEqual(submit(played_game(), "T", None, url="http://x", opener=opener)[0], False)
+
+    def test_submit_http_error(self):
+        def opener(req, timeout):
+            raise urllib.error.HTTPError("http://x", 400, "Bad Request", {}, None)
+        self.assertEqual(submit(played_game(), "T", None, url="http://x", opener=opener),
+                         (False, "The leaderboard refused this run."))
+
+    def test_submit_ok_posts_json(self):
+        seen = {}
+
+        def opener(req, timeout):
+            seen.update(url=req.full_url, method=req.get_method(), timeout=timeout,
+                        body=json.loads(req.data), ctype=req.get_header("Content-type"))
+            return FakeResponse(b"{}")
+
+        result = submit(played_game(), "Tester", None, url="http://host:8091/", opener=opener)
+        self.assertEqual(result, (True, "Submitted! It'll show up once it's verified."))
+        self.assertEqual(seen["url"], "http://host:8091/api/collections/runs/records")
+        self.assertEqual((seen["method"], seen["timeout"], seen["ctype"]), ("POST", 5, "application/json"))
+        self.assertEqual(seen["body"]["name"], "Tester")
+
+    def test_too_long_run_not_sent(self):
+        g = played_game()
+        g.actions = "." * 200_001
+        opener = mock.Mock()
+        self.assertEqual(submit(g, "T", None, url="http://x", opener=opener),
+                         (False, "This run is too long to submit."))
+        opener.assert_not_called()
+
+    def test_server_url_from_env(self):
+        with mock.patch.dict(os.environ, {"DEEPDELVE_SERVER": "http://env:1"}):
+            self.assertEqual(server_url(), "http://env:1")
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(server_url(), leaderboard.DEFAULT_SERVER)
+
+
+class ConfigTests(unittest.TestCase):
+    def test_config_roundtrip_and_corrupt_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "cfg.json"
+            self.assertEqual(load_config(path), {})
+            save_config({"name": "Starmoney"}, path)
+            self.assertEqual(load_config(path), {"name": "Starmoney"})
+            path.write_text("{not json")
+            self.assertEqual(load_config(path), {})
+
+
+if __name__ == "__main__":
+    unittest.main()
