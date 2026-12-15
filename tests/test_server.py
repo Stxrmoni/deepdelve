@@ -1,3 +1,5 @@
+from urllib.parse import quote
+
 from deepdelve.game import Game
 from deepdelve.leaderboard import build_payload, submit
 
@@ -53,12 +55,25 @@ class ServerTests(PocketBaseTestCase):
         from .test_verify import died
         # A hostile first submission: an old version whose code can't be re-played.
         self.assertEqual(request("POST", RUNS, payload(version="0.2.0", name="Old"))[0], 200)
+        from deepdelve.leaderboard import claim_name, recover_name
         honest = died()
-        self.assertTrue(submit(honest, "Honest", None, url=URL)[0])
+        status, key, code = claim_name("Honest", url=URL)
+        self.assertEqual(status, "ok")
+        self.assertTrue(submit(honest, "Honest", None, url=URL, key=key)[0])
         # A finished run whose depth is inflated from 400m to 900m.
-        cheat = build_payload(honest, "Cheater", None)
+        _, cheat_key, _ = claim_name("Cheater", url=URL)
+        cheat = build_payload(honest, "Cheater", None, cheat_key)
         cheat["claimed_depth"] += 5
         self.assertEqual(request("POST", RUNS, cheat)[0], 200)
+        # Someone else posting under Honest's name.
+        _, other_key, _ = claim_name("Impostor", url=URL)
+        self.assertTrue(submit(honest, "honest", None, url=URL, key=other_key)[0])
+        # Mover claims a name, then recovers it on a "new computer".
+        _, old_key, mover_code = claim_name("Mover", url=URL)
+        ok, _, new_key = recover_name("mover", mover_code, url=URL)
+        self.assertTrue(ok)
+        self.assertTrue(submit(honest, "mover", None, url=URL, key=new_key)[0])
+        self.assertTrue(submit(honest, "Mover", None, url=URL, key=old_key)[0])
 
         from .pbtest import ADMIN
         with tempfile.TemporaryDirectory() as d:
@@ -69,8 +84,18 @@ class ServerTests(PocketBaseTestCase):
                      ["versions"][__version__]["all_time"]]
         self.assertIn("Honest", names)
         self.assertNotIn("Cheater", names)
+        self.assertEqual(names.count("Honest"), 1)
+        self.assertIn("Mover", names)  # shown as claimed, though submitted as "mover"
+        _, data = request("GET", RUNS + '?filter=(key!="")', token=self.token)
+        self.assertEqual(data["items"], [], "keys are wiped after checking")
+        _, data = request("GET", RUNS + "?filter=" + quote('(reason="wrong key")'),
+                          token=self.token)
+        self.assertEqual(len(data["items"]), 2)  # the impostor, and Mover's old computer
+        _, data = request("GET", '/api/collections/recoveries/records', token=self.token)
+        self.assertEqual([(r["status"], r["code"]) for r in data["items"]], [("applied", "")])
         _, data = request("GET", RUNS + '?filter=(name="Old")', token=self.token)
-        self.assertEqual(data["items"][0]["reason"], "unknown version")
+        # rejected (its name was never claimed) without stopping the other checks
+        self.assertEqual(data["items"][0]["status"], "rejected")
         _, data = request("GET", RUNS + '?filter=(name="Cheater")', token=self.token)
         self.assertEqual((data["items"][0]["status"], data["items"][0]["reason"]),
                          ("rejected", "claim mismatch"))

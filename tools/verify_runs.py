@@ -33,7 +33,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from deepdelve import __version__  # noqa: E402
-from deepdelve.leaderboard import MAX_ACTIONS, valid_name  # noqa: E402
+from deepdelve.leaderboard import (MAX_ACTIONS, key_hash, recovery_hash,  # noqa: E402
+                                   valid_name)
 from deepdelve.runlog import daily_seed, replay, today_utc  # noqa: E402
 
 TOP = 50
@@ -111,14 +112,25 @@ def local_replayer(repo: Path, cache: Path) -> Replayer:
     return run
 
 
-def check_run(rec: dict, replayer: Replayer) -> tuple[str, int, str]:
-    """Returns (status, verified_depth, reason)."""
+def check_run(rec: dict, replayer: Replayer,
+              players: dict | None = None) -> tuple[str, int, str]:
+    """Returns (status, verified_depth, reason).
+
+    `players` maps lower-case names to player records; when given, the run's key
+    must belong to the name's owner.
+    """
 
     def reject(reason: str) -> tuple[str, int, str]:
         return "rejected", 0, reason
 
     if not valid_name(rec.get("name", "")):
         return reject("bad name")
+    if players is not None:
+        owner = players.get(rec["name"].lower())
+        if owner is None:
+            return reject("unknown player")
+        if key_hash(rec.get("key") or "") != owner["key_hash"]:
+            return reject("wrong key")
     actions = rec.get("actions", "")
     if not actions or len(actions) > MAX_ACTIONS or not set(actions) <= ACTION_CHARS:
         return reject("bad actions")
@@ -203,19 +215,43 @@ class PocketBase:
         self.token = self.call("POST", "/api/collections/_superusers/auth-with-password",
                                {"identity": email, "password": password})["token"]
 
-    def records(self, filter_: str, fields: str = "") -> list[dict]:
+    def records(self, filter_: str, fields: str = "", collection: str = "runs") -> list[dict]:
         items, page = [], 1
         while True:
-            params = {"filter": filter_, "perPage": 500, "page": page, "sort": "created",
-                      "skipTotal": 1}
+            params = {"perPage": 500, "page": page, "sort": "created", "skipTotal": 1}
+            if filter_:
+                params["filter"] = filter_
             if fields:
                 params["fields"] = fields
             q = urllib.parse.urlencode(params)
-            batch = self.call("GET", f"/api/collections/runs/records?{q}")["items"]
+            batch = self.call("GET", f"/api/collections/{collection}/records?{q}")["items"]
             items += batch
             if len(batch) < 500:
                 return items
             page += 1
+
+
+def load_players(pb) -> dict:
+    return {p["name"].lower(): p
+            for p in pb.records("", fields="id,name,key_hash,recovery_hash", collection="players")}
+
+
+def apply_recoveries(pb, players: dict) -> None:
+    """Move names to new computers when the recovery code is right. Codes are then wiped."""
+    for rec in pb.records('status="pending"', collection="recoveries"):
+        owner = players.get(rec.get("name", "").lower())
+        ok = bool(owner) and recovery_hash(rec.get("code", ""), owner["name"]) == owner["recovery_hash"]
+        try:
+            if ok:
+                pb.call("PATCH", f"/api/collections/players/records/{owner['id']}",
+                        {"key_hash": rec["new_key_hash"]})
+                owner["key_hash"] = rec["new_key_hash"]
+            pb.call("PATCH", f"/api/collections/recoveries/records/{rec['id']}",
+                    {"status": "applied" if ok else "rejected", "code": ""})
+        except OSError as e:
+            print(f"recovery {rec['id']}: couldn't save ({e})", file=sys.stderr)
+            continue
+        print(f"recovery {rec['id']} for {rec.get('name')!r}: {'applied' if ok else 'rejected'}")
 
 
 def main(argv: list[str] | None = None, env: dict | None = None) -> int:
@@ -239,6 +275,8 @@ def main(argv: list[str] | None = None, env: dict | None = None) -> int:
     pb = PocketBase(env["PB_URL"])
     pb.login(env["PB_ADMIN_EMAIL"], env["PB_ADMIN_PASSWORD"])
     replayer = local_replayer(args.repo, args.cache)
+    players = load_players(pb)
+    apply_recoveries(pb, players)  # before runs, so runs from a recovered name's new key count
     pending = pb.records('status="pending"')
     started, checked = time.monotonic(), 0
     for rec in pending:
@@ -246,10 +284,13 @@ def main(argv: list[str] | None = None, env: dict | None = None) -> int:
             print(f"time budget used; {len(pending) - checked} runs left for next time")
             break
         checked += 1
-        status, depth, reason = check_run(rec, replayer)
+        status, depth, reason = check_run(rec, replayer, players)
+        update = {"status": status, "verified_depth": depth, "reason": reason, "key": ""}
+        owner = players.get(str(rec.get("name", "")).lower())
+        if status == "verified" and owner:
+            update["name"] = owner["name"]  # the board shows the name as it was claimed
         try:
-            pb.call("PATCH", f"/api/collections/runs/records/{rec['id']}",
-                    {"status": status, "verified_depth": depth, "reason": reason})
+            pb.call("PATCH", f"/api/collections/runs/records/{rec['id']}", update)
         except OSError as e:
             print(f"{rec['id']}: couldn't save result ({e})", file=sys.stderr)
             continue

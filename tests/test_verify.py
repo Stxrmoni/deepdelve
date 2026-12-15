@@ -40,7 +40,7 @@ def died():
 
 
 def record(g, name="Tester", version=__version__, **changes):
-    rec = {"id": "r1", "name": name, "seed": g.seed, "daily_date": g.daily_date or "",
+    rec = {"id": "r1", "name": name, "key": "", "seed": g.seed, "daily_date": g.daily_date or "",
            "actions": g.actions, "claimed_depth": g.depth, "claimed_turns": g.turns,
            "version": version, "status": "pending", "created": "2026-12-16 10:00:00.000Z"}
     rec.update(changes)
@@ -228,3 +228,90 @@ class MainWithoutServerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+from deepdelve import leaderboard as lb  # noqa: E402
+from tools.verify_runs import apply_recoveries  # noqa: E402
+
+OWNER_KEY = "1" * 64
+CODE = "ABCD2345EFGH"
+
+
+def players_dict(name="Star", key=OWNER_KEY, code=CODE):
+    return {name.lower(): {"id": "p1", "name": name, "key_hash": lb.key_hash(key),
+                           "recovery_hash": lb.recovery_hash(code, name)}}
+
+
+class FakePB:
+    def __init__(self, recoveries):
+        self.recoveries = recoveries
+        self.patches = []
+
+    def records(self, filter_, fields="", collection="runs"):
+        assert collection == "recoveries"
+        return [r for r in self.recoveries if r["status"] == "pending"]
+
+    def call(self, method, path, body=None):
+        self.patches.append((method, path, body))
+        return {}
+
+
+class AccountVerifyTests(unittest.TestCase):
+    def finished(self, *a):
+        depth, turns, _ = in_process(*a)
+        return depth, turns, True
+
+    def run_rec(self, name="Star", key=OWNER_KEY):
+        return record(play(40), name=name, key=key)
+
+    def test_owner_run_verified(self):
+        self.assertEqual(check_run(self.run_rec(), self.finished, players_dict())[0], "verified")
+
+    def test_name_matches_ignoring_case(self):
+        self.assertEqual(check_run(self.run_rec(name="STAR"), self.finished, players_dict())[0],
+                         "verified")
+
+    def test_rejects_wrong_key(self):
+        self.assertEqual(check_run(self.run_rec(key="2" * 64), self.finished, players_dict()),
+                         ("rejected", 0, "wrong key"))
+        self.assertEqual(check_run(self.run_rec(key=""), self.finished, players_dict())[2],
+                         "wrong key")
+
+    def test_rejects_unclaimed_name(self):
+        self.assertEqual(check_run(self.run_rec(name="Nobody"), self.finished, players_dict())[2],
+                         "unknown player")
+
+    def test_recovery_moves_name(self):
+        players = players_dict()
+        new_key = "3" * 64
+        pb = FakePB([{"id": "r1", "name": "star", "code": CODE, "status": "pending",
+                      "new_key_hash": lb.key_hash(new_key)}])
+        apply_recoveries(pb, players)
+        self.assertEqual(check_run(self.run_rec(key=new_key), self.finished, players)[0],
+                         "verified")
+        self.assertEqual(check_run(self.run_rec(key=OWNER_KEY), self.finished, players)[2],
+                         "wrong key")
+        self.assertIn(("PATCH", "/api/collections/players/records/p1",
+                       {"key_hash": lb.key_hash(new_key)}), pb.patches)
+
+    def test_wrong_recovery_code_changes_nothing(self):
+        players = players_dict()
+        pb = FakePB([{"id": "r1", "name": "Star", "code": "ZZZZ2345EFGH", "status": "pending",
+                      "new_key_hash": lb.key_hash("3" * 64)}])
+        apply_recoveries(pb, players)
+        self.assertEqual(check_run(self.run_rec(), self.finished, players)[0], "verified")
+        self.assertEqual(pb.patches, [("PATCH", "/api/collections/recoveries/records/r1",
+                                       {"status": "rejected", "code": ""})])
+
+    def test_recovery_code_cleared(self):
+        pb = FakePB([{"id": "r1", "name": "Star", "code": CODE, "status": "pending",
+                      "new_key_hash": lb.key_hash("3" * 64)}])
+        apply_recoveries(pb, players_dict())
+        self.assertIn(("PATCH", "/api/collections/recoveries/records/r1",
+                       {"status": "applied", "code": ""}), pb.patches)
+
+    def test_recovery_for_unknown_name_rejected(self):
+        pb = FakePB([{"id": "r1", "name": "Ghost", "code": CODE, "status": "pending",
+                      "new_key_hash": lb.key_hash("3" * 64)}])
+        apply_recoveries(pb, players_dict())
+        self.assertEqual(pb.patches[-1][2]["status"], "rejected")
