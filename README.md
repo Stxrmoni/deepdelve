@@ -53,10 +53,15 @@ Share a run by its seed: `deepdelve --seed 1234` builds the same dungeon for eve
 
 `deepdelve --daily` gives everyone the same dungeon for the day (it changes at midnight UTC).
 When you die, press `s` to submit your run to the
-[leaderboard](https://stxrmoni.github.io/deepdelve/leaderboard/). You pick a name the first time,
-and the game remembers it.
+[leaderboard](https://stxrmoni.github.io/deepdelve/leaderboard/).
 
-Only your name, the seed and your keypresses are sent. The leaderboard re-plays your keypresses
+The first time you submit, you claim a name. Each name has one owner, and `Star` and `star`
+count as the same name. The game then shows you a **recovery code, once**. Write it down. To use
+your name on another computer, type the name there, choose "it's mine", and enter the code.
+Your old computer then stops counting for that name. There's no password or email. Your name's
+secret key is kept in `~/.deepdelve.json`.
+
+Only your name, your name's key, the seed and your keypresses are sent. The leaderboard re-plays your keypresses
 with the real game before a run counts, so it can't be faked. New runs show up within about 15
 minutes. Every version keeps its own board, so you can download an older version from
 [Releases](https://github.com/Stxrmoni/deepdelve/releases) and play for its board.

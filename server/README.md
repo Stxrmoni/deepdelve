@@ -16,7 +16,15 @@ The server only stores runs. It doesn't re-play them, so it needs very little:
 | File | What it is |
 |---|---|
 | `pb_migrations/1765843200_runs.js` | Creates the `runs` collection and its rules, and turns on a rate limit of 10 new runs per minute per address. |
+| `pb_migrations/1765929600_accounts.js` | Accounts. `players` holds claimed names (unique regardless of case) with hashes of each owner's key and recovery code. `recoveries` is an inbox for moving a name to a new computer. Also adds `key` to `runs`. Rate limit of 5 per minute per address on each. |
 | `run-local.sh` | Starts a development server on `127.0.0.1:8091`, with its data in `server/pb_data/`. That folder isn't committed. |
+
+Only hashes of keys and recovery codes are kept. The verifier wipes the raw key from each run
+and the raw code from each recovery once it has checked them. Before checking runs, it applies
+recoveries: if the code matches, the name's key changes to the new computer's.
+
+The `players` and `recoveries` rules: anyone can add one (a recovery only as `pending`), and only
+a superuser can read or change them.
 
 The `runs` rules:
 
