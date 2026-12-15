@@ -25,9 +25,11 @@ Pages with the rest of `docs/`.
 - Server address: env `DEEPDELVE_SERVER`, else `DEFAULT_SERVER` in `deepdelve/leaderboard.py` (empty string until live = submitting disabled).
 - HTTP timeout 5 seconds; offline or server errors never crash the game.
 - Boards: top 50; all-time keeps the best run per name; daily board is today's (UTC) `daily_date` only.
-- Runs whose `version` differs from `deepdelve.__version__` are rejected with reason `old version`.
+- Boards are kept **per version, forever**. A run is re-played with its own version's code: the current version in-process, any other version from git tag `v{version}` (extracted with `git archive` into `.verify-cache/v{version}/`, git-ignored). No such tag and not the current version → rejected `unknown version`.
+- Version scheme `YY.N` (`26.1`, `26.2`, `27.1`); compare versions as tuples of ints.
 - Local PocketBase for development: binary `/home/matthew/pocketbase/pocketbase`, data dir `server/pb_data` (git-ignored), port `8091`. Never touch `/home/matthew/pocketbase/pb_data`.
-- Version becomes `0.3.0`. No release is tagged until the server is live.
+- Version becomes `26.1` (renamed to `27.1` if released after New Year). No release is tagged until the server is live.
+- PocketBase rate limit on: at most 10 creates per minute per IP for `runs` (set in the migration via app settings).
 
 ## Review Focus
 
@@ -50,7 +52,7 @@ Pages with the rest of `docs/`.
 | `deepdelve/__main__.py` (modify) | `--daily` flag |
 | `server/pb_migrations/1765843200_runs.js` (create) | the `runs` collection and its rules |
 | `server/README.md`, `server/run-local.sh` (create) | run PocketBase locally / on the server PC |
-| `tools/verify_runs.py` (create) | verify pending runs, build boards, write JSON |
+| `tools/verify_runs.py` (create) | verify pending runs with each version's code, build per-version boards, write JSON |
 | `docs/leaderboard/index.html` (create) | public boards page |
 | `.github/workflows/leaderboard.yml` (create) | schedule: verify + deploy Pages |
 | `tests/test_runlog.py`, `tests/test_leaderboard.py`, `tests/test_verify.py`, `tests/test_server.py` (create) | tests |
@@ -177,6 +179,7 @@ Patch `leaderboard.CONFIG_PATH` to a temp file in these tests.
 
 **Interfaces:**
 - Produces: collection `runs` with fields `name` (text, required, max 16), `seed` (number, required), `daily_date` (text, max 10), `actions` (text, required, max 200000), `claimed_depth` (number), `claimed_turns` (number), `version` (text, max 20), `status` (select: `pending`,`verified`,`rejected`, required), `verified_depth` (number), `reason` (text, max 100), plus autodate `created`.
+- Rate limit: the migration enables `app.settings().rateLimits` with a rule `{label: "POST /api/collections/runs/records", maxRequests: 10, duration: 60}` and saves settings.
 - Rules: `createRule = 'status = "pending" && verified_depth = 0 && reason = ""'`; `listRule`, `viewRule`, `updateRule`, `deleteRule` = `null` (superuser only).
 - `run-local.sh`: `exec /home/matthew/pocketbase/pocketbase serve --http=127.0.0.1:8091 --dir=server/pb_data --migrationsDir=server/pb_migrations`; README documents creating the superuser with `pocketbase superuser upsert` and the server-PC steps from the spec.
 
@@ -203,8 +206,10 @@ def test_end_to_end_submit()                      # leaderboard.submit(game, "Te
 **Interfaces:**
 - Consumes: `runlog.replay`, `runlog.daily_seed`, `leaderboard.valid_name`, `deepdelve.__version__`.
 - Produces:
-  - `check_run(rec: dict) -> tuple[str, int, str]` → `(status, verified_depth, reason)`; reasons: `old version`, `bad name`, `bad actions`, `wrong daily seed`, `claim mismatch`, `""` when verified.
-  - `build_boards(verified: list[dict], today: str) -> dict` → `{"updated": iso, "version": str, "all_time": [...50], "daily": {"date": today, "seed": int, "runs": [...50]}}`; each row `{"name", "depth", "turns", "seed", "date"}`; sort by depth desc, then turns asc.
+  - `Replayer = Callable[[str, int, str, str | None], tuple[int, int]]` — `(version, seed, actions, daily_date) -> (depth, turns)`; raises `LookupError` for an unknown version, `ValueError` for bad actions.
+  - `local_replayer(repo: Path, cache: Path) -> Replayer`: current `__version__` → in-process `runlog.replay`; other versions → `git -C repo archive v{version}` extracted to `cache/v{version}` once, then `subprocess.run([sys.executable, "-I", "-c", SNIPPET, ...])` with `PYTHONPATH` set to that dir, printing `depth turns` as JSON.
+  - `check_run(rec: dict, replayer: Replayer) -> tuple[str, int, str]` → `(status, verified_depth, reason)`; reasons: `unknown version`, `bad name`, `bad actions`, `wrong daily seed`, `claim mismatch`, `""` when verified.
+  - `build_boards(verified: list[dict], today: str) -> dict` → `{"updated": iso, "current": __version__, "versions": {ver: {"all_time": [...50], "daily": {"date": today, "seed": int, "runs": [...50]}}}}`, versions ordered newest first; each row `{"name", "depth", "turns", "seed", "date"}`; sort by depth desc, then turns asc. The current version always appears, even with no runs.
   - `main()` CLI: env `PB_URL`, `PB_ADMIN_EMAIL`, `PB_ADMIN_PASSWORD`, `--out PATH` (default `docs/leaderboard.json`); authenticates at `/api/collections/_superusers/auth-with-password`, pages through `status="pending"`, PATCHes each, then fetches all `verified` runs and writes the JSON. Missing `PB_URL` → prints "PB_URL not set, skipping" and writes an empty board file if none exists; exit 0.
 
 - [ ] **Step 1: Write failing tests** using real runs made with `Game` + `replay`:
@@ -212,11 +217,13 @@ def test_end_to_end_submit()                      # leaderboard.submit(game, "Te
 ```python
 def test_verifies_honest_run()
 def test_rejects_inflated_depth()       # claimed_depth + 1 → ("rejected", ..., "claim mismatch")
-def test_rejects_old_version()
+def test_rejects_unknown_version()     # version "1.0" with no tag → "unknown version"
+def test_verifies_run_from_older_tag()  # in a temp git repo: tag v26.0 with a changed rule, run made with it verifies via archive, and fails if re-played with current code
 def test_rejects_bad_name()
 def test_rejects_wrong_daily_seed()     # daily_date "2026-12-16" with a different seed
 def test_rejects_garbage_actions()      # "lzz" → "bad actions"
 def test_best_run_per_name()            # 3 runs by "A" (2,5 and 5 with fewer turns) → one row, depth 5, fewer turns
+def test_boards_are_per_version()       # runs on 26.1 and 26.2 → two version entries, newest first
 def test_daily_board_only_today()
 def test_end_to_end_with_local_server() # in tests/test_server.py: submit → main() → JSON contains the run
 ```
@@ -233,7 +240,7 @@ def test_end_to_end_with_local_server() # in tests/test_server.py: submit → ma
 **Interfaces:**
 - Consumes: `../leaderboard.json` with the `build_boards` shape. Missing file or empty lists → friendly "No runs yet — be the first: `deepdelve --daily`".
 
-Same palette and fonts as the replay page (`--bg #0f0d12`, torch `#f2a93b`, JetBrains Mono / Pirata One / Spline Sans). Two sections: "Today's daily" (date + seed) and "All time". Rows: rank, name, depth as `Xm`, turns, seed with a Copy button. All values inserted with `textContent`. Links: back to the replay, to itch.io, to the repo.
+A version picker (select, newest first, default `current`) switches both tables. Same palette and fonts as the replay page (`--bg #0f0d12`, torch `#f2a93b`, JetBrains Mono / Pirata One / Spline Sans). Two sections: "Today's daily" (date + seed) and "All time". Rows: rank, name, depth as `Xm`, turns, seed with a Copy button. All values inserted with `textContent`. Links: back to the replay, to itch.io, to the repo.
 
 - [ ] **Step 1:** Write the page and a sample `docs/leaderboard.json` **only in a temp dir** (the real file is generated; add `docs/leaderboard.json` to `.gitignore`).
 - [ ] **Step 2: Verify** by serving `docs/` with the temp JSON copied in (`python3 -m http.server -d <tmp>`), opening it in the browser at 390px and 1280px widths: both tables render, a name like `<b>x` shows literally, Copy copies the seed; with no JSON the empty message shows.
@@ -248,10 +255,10 @@ Same palette and fonts as the replay page (`--bg #0f0d12`, torch `#f2a93b`, JetB
 
 **Interfaces:**
 - Consumes: `tools/verify_runs.py` CLI.
-- Workflow: triggers `push` to `main`, `schedule: "*/15 * * * *"`, `workflow_dispatch`; `permissions: pages: write, id-token: write, contents: read`; steps: checkout → setup-python 3.12 → `python tools/verify_runs.py --out docs/leaderboard.json` with secrets as env → `actions/upload-pages-artifact@v3` (path `docs`) → `actions/deploy-pages@v4`. `concurrency: group: pages, cancel-in-progress: false`.
+- Workflow: triggers `push` to `main`, `schedule: "*/15 * * * *"`, `workflow_dispatch`; `permissions: pages: write, id-token: write, contents: read`; steps: checkout with `fetch-depth: 0` (needs tags) → setup-python 3.12 → `python tools/verify_runs.py --out docs/leaderboard.json` with secrets as env → `actions/upload-pages-artifact@v3` (path `docs`) → `actions/deploy-pages@v4`. `concurrency: group: pages, cancel-in-progress: false`.
 
 - [ ] **Step 1:** Write the workflow; validate YAML with `python3 -c "import yaml,sys; yaml.safe_load(open(sys.argv[1]))" .github/workflows/leaderboard.yml`.
-- [ ] **Step 2:** Bump version to `0.3.0`; run full suite and `--selftest` → pass.
-- [ ] **Step 3:** README: "Leaderboard" section (daily mode, submitting, that boards update about every 15 minutes) and a short "Hosting the leaderboard" pointer to `server/README.md`.
-- [ ] **Step 4: Commit** `git commit -m "Leaderboard workflow, v0.3.0, docs"`
+- [ ] **Step 2:** Bump version to `26.1`; run full suite and `--selftest` → pass.
+- [ ] **Step 3:** README: "Leaderboard" section (daily mode, submitting, boards per version, playing older versions from Releases, updates about every 15 minutes), a "Versions" note on the `year.update` scheme, and a short "Hosting the leaderboard" pointer to `server/README.md`.
+- [ ] **Step 4: Commit** `git commit -m "Leaderboard workflow, v26.1, docs"`
 - [ ] **Step 5 (needs the owner's OK, since it changes the live site): push, then switch Pages to Actions** with `gh api -X PUT repos/Stxrmoni/deepdelve/pages -f build_type=workflow`, wait for the workflow run, and confirm `https://stxrmoni.github.io/deepdelve/` and `/deepdelve/leaderboard/` both return 200 and the replay still plays.

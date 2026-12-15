@@ -55,9 +55,10 @@ exactly the same setup.
 
 **Verifier.** `tools/verify_runs.py` logs in as the PocketBase superuser, fetches pending runs and
 re-plays each one. It marks a run **verified** only if the version matches the current game and
-the re-played depth and turns match the claim. Otherwise it marks it **rejected** with a reason
-(also for bad names, using a small blocked-word list). It then writes `leaderboard.json`: the
-best run per name for all time (top 50), and today's daily board (top 50).
+the re-played depth and turns match the claim, re-playing with that version's code. Otherwise it
+marks it **rejected** with a reason (also for bad names, using a small blocked-word list). It then
+writes `leaderboard.json` with boards **per version**: the best run per name for all time (top
+50), and today's daily board (top 50).
 
 **Publishing** *(my call, changed from the first sketch).* The board is published as a static
 `leaderboard.json` on GitHub Pages, not read live from the server. The website keeps working
@@ -70,13 +71,19 @@ verifier, then deploys `docs/` plus `leaderboard.json` to Pages. Until the serve
 skips cleanly when the `PB_URL` secret is missing, so nothing breaks in the meantime.
 
 **Leaderboard page.** `docs/leaderboard/index.html` in the same dark, torch-orange style as the
-replay page. It has two tables (all time, today's daily), each row showing a seed you can copy
-to replay it. Linked from the README, the replay page and the links page.
+replay page. A version picker (newest first, defaulting to the newest) and two tables (all time,
+today's daily), each row showing a seed you can copy to replay it. Linked from the README, the replay page and the links page.
 
 ## Constraints
 - No new runtime dependencies for players (standard library only).
-- Re-plays are only valid for the same rules, so runs from an older version are rejected with
-  "old version". When the game is updated, the boards carry on with the new version.
+- **Every version keeps its own boards forever** (owner's decision). A run is re-played with the
+  exact code of the version it was played on, taken from that version's git tag (`v26.1`, ...).
+  Players can play an older release to get on that version's board. A run naming a version with
+  no tag (and not the version being developed) is rejected as `unknown version`.
+- **Version numbers are `year.update`** like Minecraft (owner's decision): `26.1`, `26.2`, then
+  `27.1` in the next year. The year is the two-digit year of the release. Runs from 0.1.0/0.2.0
+  can't be submitted (they didn't record keypresses).
+- PocketBase's built-in rate limit is turned on for creating runs, so one connection can't flood it.
 - The server must be reachable from GitHub Actions (for example via a Cloudflare Tunnel) when it
   goes live. Browsers never talk to it.
 
@@ -89,3 +96,8 @@ to replay it. Linked from the README, the replay page and the links page.
 
 ## Left to the builder
 The exact page layout, the wording on screen, and the blocked-word list.
+
+## Server resource estimate (owner asked)
+PocketBase idles at roughly 30–60 MB RAM and near-zero CPU; a Cloudflare Tunnel adds roughly
+30–50 MB. Re-playing happens on GitHub, not the server. A typical run is about 1 KB, so 10,000
+runs is about 10–20 MB of disk. These are estimates, not measurements on the owner's PC.
