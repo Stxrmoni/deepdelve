@@ -6,9 +6,11 @@ game version are sent. The server re-plays the commands before a run counts.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import secrets
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -53,14 +55,93 @@ def load_config(path: Path | None = None) -> dict:
 def save_config(cfg: dict, path: Path | None = None) -> None:
     path = path or CONFIG_PATH
     try:
-        path.write_text(json.dumps(cfg))
+        # holds the secret key for your name: readable only by you where the OS allows
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(cfg))
     except OSError:
         pass  # not being able to remember the name is not worth crashing over
 
 
-def build_payload(game, name: str, daily_date: str | None) -> dict:
+CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L lookalikes
+CODE_LENGTH = 12
+
+
+def new_key() -> str:
+    return secrets.token_hex(32)
+
+
+def new_recovery_code() -> str:
+    c = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
+    return f"{c[:4]}-{c[4:8]}-{c[8:]}"
+
+
+def normalise_code(code: str) -> str:
+    return "".join(ch for ch in code.upper() if ch not in "- ")
+
+
+def key_hash(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def recovery_hash(code: str, name: str) -> str:
+    salt = b"deepdelve:" + name.lower().encode()
+    return hashlib.pbkdf2_hmac("sha256", normalise_code(code).encode(), salt, 200_000).hex()
+
+
+def _post(url: str, collection: str, body: dict, opener) -> None:
+    """POST a new record. Raises HTTPError for refusals, anything else for no connection."""
+    req = urllib.request.Request(
+        url.rstrip("/") + f"/api/collections/{collection}/records",
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with opener(req, timeout=TIMEOUT):
+        pass
+
+
+def claim_name(name: str, url: str | None = None,
+               opener=urllib.request.urlopen) -> tuple[str, str | None, str | None]:
+    """Claim a name. Returns (status, key, recovery code); status is ok, taken or offline."""
+    url = server_url() if url is None else url
+    if not url:
+        return "offline", None, None
+    key, code = new_key(), new_recovery_code()
+    try:
+        _post(url, "players", {"name": name, "key_hash": key_hash(key),
+                               "recovery_hash": recovery_hash(code, name)}, opener)
+    except urllib.error.HTTPError as e:
+        return ("taken" if e.code == 400 else "offline"), None, None
+    except Exception:
+        return "offline", None, None
+    return "ok", key, code
+
+
+def recover_name(name: str, code: str, url: str | None = None,
+                 opener=urllib.request.urlopen) -> tuple[bool, str, str | None]:
+    """Ask to move a name to this computer. Returns (ok, message, new key)."""
+    clean = normalise_code(code)
+    if len(clean) != CODE_LENGTH or not set(clean) <= set(CODE_ALPHABET):
+        return False, "That doesn't look like a recovery code (12 letters and numbers).", None
+    url = server_url() if url is None else url
+    if not url:
+        return False, "Leaderboard isn't set up yet.", None
+    key = new_key()
+    try:
+        _post(url, "recoveries", {"name": name, "code": clean, "new_key_hash": key_hash(key),
+                                  "status": "pending"}, opener)
+    except urllib.error.HTTPError:
+        return False, "The leaderboard refused that. Try again in a minute.", None
+    except Exception:
+        return False, "Couldn't reach the leaderboard. Check your internet.", None
+    return True, "Recovery sent. If the code is right, the name is yours within ~15 minutes.", key
+
+
+def build_payload(game, name: str, daily_date: str | None, key: str = "") -> dict:
     return {
         "name": name,
+        "key": key,
         "seed": game.seed,
         "daily_date": daily_date or "",
         "actions": game.actions,
@@ -72,7 +153,7 @@ def build_payload(game, name: str, daily_date: str | None) -> dict:
 
 
 def submit(game, name: str, daily_date: str | None, url: str | None = None,
-           opener=urllib.request.urlopen) -> tuple[bool, str]:
+           opener=urllib.request.urlopen, key: str = "") -> tuple[bool, str]:
     """Send a finished run. Never raises: returns (ok, message for the player)."""
     url = server_url() if url is None else url
     if not url:
@@ -80,14 +161,7 @@ def submit(game, name: str, daily_date: str | None, url: str | None = None,
     if len(game.actions) > MAX_ACTIONS:
         return False, "This run is too long to submit."
     try:
-        req = urllib.request.Request(
-            url.rstrip("/") + "/api/collections/runs/records",
-            data=json.dumps(build_payload(game, name, daily_date)).encode(),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with opener(req, timeout=TIMEOUT):
-            pass
+        _post(url, "runs", build_payload(game, name, daily_date, key), opener)
     except urllib.error.HTTPError:
         return False, "The leaderboard refused this run."
     except Exception:  # offline, timeout, bad address: never crash the game

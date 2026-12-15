@@ -43,7 +43,7 @@ class PayloadTests(unittest.TestCase):
         g = played_game()
         p = build_payload(g, "Tester", None)
         self.assertEqual(set(p), {"name", "seed", "daily_date", "actions", "claimed_depth",
-                                  "claimed_turns", "version", "status"})
+                                  "claimed_turns", "version", "status", "key"})
         self.assertEqual(p["status"], "pending")
         self.assertEqual(p["daily_date"], "")
         self.assertEqual((p["seed"], p["actions"], p["claimed_depth"], p["claimed_turns"]),
@@ -124,3 +124,74 @@ class ConfigTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AccountTests(unittest.TestCase):
+    def capture(self, status=200):
+        seen = []
+
+        def opener(req, timeout):
+            seen.append((req.full_url, json.loads(req.data)))
+            if status != 200:
+                raise urllib.error.HTTPError(req.full_url, status, "x", {}, None)
+            return FakeResponse(b"{}")
+        return seen, opener
+
+    def test_new_key_and_code_shapes(self):
+        self.assertRegex(leaderboard.new_key(), r"^[0-9a-f]{64}$")
+        code = leaderboard.new_recovery_code()
+        self.assertRegex(code, r"^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{4}(-[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{4}){2}$")
+        self.assertNotEqual(leaderboard.new_key(), leaderboard.new_key())
+
+    def test_normalise_code(self):
+        self.assertEqual(leaderboard.normalise_code(" abcd-2345 efgh "), "ABCD2345EFGH")
+
+    def test_recovery_hash_depends_on_name_case_insensitively(self):
+        h = leaderboard.recovery_hash("ABCD-2345-EFGH", "Star")
+        self.assertEqual(h, leaderboard.recovery_hash("abcd2345efgh", "STAR"))
+        self.assertNotEqual(h, leaderboard.recovery_hash("ABCD-2345-EFGH", "Other"))
+        self.assertRegex(h, r"^[0-9a-f]{64}$")
+
+    def test_claim_sends_only_hashes(self):
+        seen, opener = self.capture()
+        status, key, code = leaderboard.claim_name("Star", url="http://x", opener=opener)
+        self.assertEqual(status, "ok")
+        url, body = seen[0]
+        self.assertEqual(url, "http://x/api/collections/players/records")
+        self.assertEqual(body, {"name": "Star", "key_hash": leaderboard.key_hash(key),
+                                "recovery_hash": leaderboard.recovery_hash(code, "Star")})
+        self.assertNotIn(key, json.dumps(body))
+        self.assertNotIn(leaderboard.normalise_code(code), json.dumps(body))
+
+    def test_claim_taken(self):
+        _, opener = self.capture(400)
+        self.assertEqual(leaderboard.claim_name("Star", url="http://x", opener=opener),
+                         ("taken", None, None))
+
+    def test_claim_offline(self):
+        def opener(req, timeout):
+            raise urllib.error.URLError("down")
+        self.assertEqual(leaderboard.claim_name("Star", url="http://x", opener=opener)[0],
+                         "offline")
+        self.assertEqual(leaderboard.claim_name("Star", url="")[0], "offline")
+
+    def test_recover_sends_code_and_new_key_hash(self):
+        seen, opener = self.capture()
+        ok, msg, key = leaderboard.recover_name("Star", "abcd-2345-efgh", url="http://x",
+                                                opener=opener)
+        self.assertTrue(ok)
+        url, body = seen[0]
+        self.assertEqual(url, "http://x/api/collections/recoveries/records")
+        self.assertEqual(body, {"name": "Star", "code": "ABCD2345EFGH",
+                                "new_key_hash": leaderboard.key_hash(key), "status": "pending"})
+
+    def test_recover_rejects_badly_formed_code_without_sending(self):
+        opener = mock.Mock()
+        ok, msg, key = leaderboard.recover_name("Star", "short", url="http://x", opener=opener)
+        self.assertEqual((ok, key), (False, None))
+        opener.assert_not_called()
+
+    def test_submit_sends_key(self):
+        seen, opener = self.capture()
+        submit(played_game(), "Star", None, url="http://x", opener=opener, key="k" * 64)
+        self.assertEqual(seen[0][1]["key"], "k" * 64)
