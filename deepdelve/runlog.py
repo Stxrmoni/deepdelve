@@ -43,3 +43,27 @@ def daily_seed(day: date) -> int:
 
 def today_utc() -> date:
     return datetime.now(timezone.utc).date()
+
+
+def replay_coop(seed: int, actions: str, daily_date: str | None = None):
+    """Re-run a recorded co-op game. Raises ValueError for bad or half-finished rounds."""
+    from .coop import CoopGame
+
+    game = CoopGame(seed, daily_date=daily_date)
+    it = iter(actions)
+    pos = 0
+
+    def next_action(i: int) -> str:
+        nonlocal pos
+        try:
+            c = next(it)
+        except StopIteration:
+            raise ValueError("run ends in the middle of a round") from None
+        pos += 1
+        return c
+
+    while pos < len(actions) and not game.dead:
+        game.play_round(next_action)
+    if pos < len(actions):
+        raise ValueError("actions after the end of the run")
+    return game
