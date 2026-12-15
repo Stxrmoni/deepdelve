@@ -44,14 +44,25 @@ jobs:
           PB_ADMIN_PASSWORD: ${{ secrets.PB_ADMIN_PASSWORD }}
         run: python tools/verify_runs.py --out docs/leaderboard.json
 
-      - name: Decide whether to publish
-        id: changed
-        if: steps.verify.outcome == 'success'
+      - name: Server unreachable - keep the last published boards
+        if: steps.verify.outcome != 'success'
         env:
-          EVENT: ${{ github.event_name }}
           LIVE: https://stxrmoni.github.io/deepdelve/leaderboard.json
         run: |
+          echo "::warning::Couldn't verify runs (is the server PC on?). Keeping the last published boards."
+          curl -fsSL "$LIVE" -o docs/leaderboard.json || python tools/verify_runs.py --out docs/leaderboard.json
+        # (with no PB_URL, verify_runs.py just writes an empty board)
+
+      - name: Decide whether to publish
+        id: changed
+        env:
+          EVENT: ${{ github.event_name }}
+          VERIFIED: ${{ steps.verify.outcome }}
+          LIVE: https://stxrmoni.github.io/deepdelve/leaderboard.json
+        run: |
+          # pushes and manual runs always publish the site; scheduled runs only when boards changed
           if [ "$EVENT" != "schedule" ]; then echo "publish=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$VERIFIED" != "success" ]; then echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           curl -fsSL "$LIVE" -o /tmp/live.json || echo '{}' > /tmp/live.json
           python - <<'EOF' >> "$GITHUB_OUTPUT"
           import json

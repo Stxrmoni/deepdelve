@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
 from deepdelve import __version__
 from deepdelve.game import Game
@@ -25,6 +26,19 @@ def play(seed, steps=300, daily_date=None):
     return g
 
 
+_DIED = None
+
+
+def died():
+    """A real run that ends in death (the replay bot, seed 1: dies at 400m in 556 moves)."""
+    global _DIED
+    if _DIED is None:
+        from tools.replay import play as bot
+        _DIED = bot(1, max_turns=1500)
+        assert _DIED.dead
+    return _DIED
+
+
 def record(g, name="Tester", version=__version__, **changes):
     rec = {"id": "r1", "name": name, "seed": g.seed, "daily_date": g.daily_date or "",
            "actions": g.actions, "claimed_depth": g.depth, "claimed_turns": g.turns,
@@ -38,21 +52,40 @@ def in_process(version, seed, actions, daily_date):
         raise LookupError(version)
     from deepdelve.runlog import replay
     g = replay(seed, actions, daily_date)
-    return g.depth, g.turns
+    return g.depth, g.turns, g.dead
 
 
 class CheckRunTests(unittest.TestCase):
     def test_verifies_honest_run(self):
-        g = play(21)
+        g = died()
         self.assertEqual(check_run(record(g), in_process), ("verified", g.depth, ""))
 
+    def test_rejects_unfinished_run(self):
+        self.assertEqual(check_run(record(play(21)), in_process), ("rejected", 0, "not finished"))
+
+    def test_rejects_versions_before_26_1_even_if_tagged(self):
+        with tempfile.TemporaryDirectory() as d:
+            replayer = local_replayer(ROOT, Path(d))
+            self.assertEqual(check_run(record(died(), version="0.2.0"), replayer)[2],
+                             "unknown version")
+
+    def test_replayer_crash_is_rejected_not_raised(self):
+        def broken(*a):
+            raise RuntimeError("boom")
+        self.assertEqual(check_run(record(died()), broken), ("rejected", 0, "verify error"))
+
+    def test_replay_timeout_is_rejected(self):
+        def slow(*a):
+            raise subprocess.TimeoutExpired("python", 1)
+        self.assertEqual(check_run(record(died()), slow), ("rejected", 0, "too long"))
+
     def test_rejects_inflated_depth(self):
-        g = play(22)
+        g = died()
         status, _, reason = check_run(record(g, claimed_depth=g.depth + 1), in_process)
         self.assertEqual((status, reason), ("rejected", "claim mismatch"))
 
     def test_rejects_wrong_turns(self):
-        g = play(22)
+        g = died()
         self.assertEqual(check_run(record(g, claimed_turns=g.turns - 1), in_process)[2],
                          "claim mismatch")
 
@@ -71,7 +104,11 @@ class CheckRunTests(unittest.TestCase):
     def test_verifies_daily_run(self):
         day = date(2026, 12, 16)
         g = play(daily_seed(day), daily_date=day.isoformat())
-        self.assertEqual(check_run(record(g), in_process)[0], "verified")
+
+        def finished(*a):  # this short run doesn't die; the daily-seed check is what's tested
+            depth, turns, _ = in_process(*a)
+            return depth, turns, True
+        self.assertEqual(check_run(record(g), finished)[0], "verified")
 
     def test_rejects_bad_daily_date(self):
         self.assertEqual(check_run(record(play(26), daily_date="yesterday"), in_process)[2],
@@ -140,35 +177,43 @@ class OlderVersionTests(unittest.TestCase):
         # The "old" version counted two turns per action.
         game = repo / "deepdelve" / "game.py"
         game.write_text(game.read_text().replace("self.turns += 1", "self.turns += 2"))
-        (repo / "deepdelve" / "__init__.py").write_text('__version__ = "26.0"\n')
+        (repo / "deepdelve" / "__init__.py").write_text('__version__ = "26.1"\n')
         git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
         subprocess.run(["git", "init", "-q", str(repo)], check=True)
         subprocess.run(git + ["add", "."], check=True)
         subprocess.run(git + ["commit", "-qm", "old"], check=True)
-        subprocess.run(git + ["tag", "v26.0"], check=True)
+        subprocess.run(git + ["tag", "v26.1"], check=True)
         self.replayer = local_replayer(repo, self.tmp / "cache")
 
     def old_run(self):
-        g = Game(31)
-        for _ in range(5):
-            g.wait()
-        return record(g, version="26.0", claimed_turns=10)
+        g = died()
+        return record(g, version="26.1", claimed_turns=2 * g.turns)
 
-    def test_verifies_run_from_older_tag(self):
-        self.assertEqual(check_run(self.old_run(), self.replayer), ("verified", 0, ""))
+    def test_verifies_run_from_tag(self):
+        self.assertEqual(check_run(self.old_run(), self.replayer), ("verified", died().depth, ""))
 
-    def test_old_run_fails_with_current_code(self):
-        self.assertEqual(check_run(self.old_run(), in_process)[2], "unknown version")
-        rec = self.old_run()
-        rec["version"] = __version__
-        self.assertEqual(check_run(rec, self.replayer)[2], "claim mismatch")
+    def test_tag_wins_over_current_code_with_same_version(self):
+        # Development continues on main before the version number changes: runs from the
+        # released version must still be re-played with the released (tagged) code.
+        with mock.patch.object(verify_runs, "__version__", "26.1"):
+            replayer = local_replayer(self.tmp / "repo", self.tmp / "cache2")
+            self.assertEqual(check_run(self.old_run(), replayer)[0], "verified")
+
+    def test_untagged_current_version_uses_current_code(self):
+        empty = self.tmp / "empty"
+        subprocess.run(["git", "init", "-q", str(empty)], check=True)
+        replayer = local_replayer(empty, self.tmp / "cache3")
+        honest = record(died())
+        self.assertEqual(check_run(honest, replayer)[0], "verified")
+        self.assertEqual(check_run(dict(self.old_run(), version=__version__), replayer)[2],
+                         "claim mismatch")
 
     def test_old_version_bad_actions(self):
         self.assertEqual(check_run(dict(self.old_run(), actions="l?"), self.replayer)[2],
                          "bad actions")
 
     def test_missing_tag_is_unknown_version(self):
-        self.assertEqual(check_run(dict(self.old_run(), version="25.9"), self.replayer)[2],
+        self.assertEqual(check_run(dict(self.old_run(), version="26.9"), self.replayer)[2],
                          "unknown version")
 
 

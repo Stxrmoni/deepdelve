@@ -21,6 +21,7 @@ import re
 import subprocess
 import sys
 import tarfile
+import time
 import urllib.parse
 import urllib.request
 from datetime import date, datetime, timezone
@@ -36,11 +37,13 @@ from deepdelve.leaderboard import MAX_ACTIONS, valid_name  # noqa: E402
 from deepdelve.runlog import daily_seed, replay, today_utc  # noqa: E402
 
 TOP = 50
+MIN_VERSION = (26, 1)  # the first release that records keypresses
+REPLAY_TIMEOUT = 120  # seconds per run
 ACTION_CHARS = set("hjklyubn.p")
 VERSION_RE = re.compile(r"\d+(\.\d+)*")
 
-# (version, seed, actions, daily_date) -> (depth, turns)
-Replayer = Callable[[str, int, str, "str | None"], "tuple[int, int]"]
+# (version, seed, actions, daily_date) -> (depth, turns, dead)
+Replayer = Callable[[str, int, str, "str | None"], "tuple[int, int, bool]"]
 
 # Runs inside an extracted older release. Reads the actions on stdin.
 SNIPPET = """
@@ -52,7 +55,7 @@ try:
 except ValueError:
     print(json.dumps({"error": "bad actions"}))
 else:
-    print(json.dumps({"depth": g.depth, "turns": g.turns}))
+    print(json.dumps({"depth": g.depth, "turns": g.turns, "dead": g.dead}))
 """
 
 
@@ -61,16 +64,21 @@ def version_key(v: str) -> tuple[int, ...]:
 
 
 def local_replayer(repo: Path, cache: Path) -> Replayer:
-    """Re-play with the current code, or with an older release taken from its git tag."""
+    """Re-play with a release's tagged code (v26.1, ...).
+
+    Only a version with no tag yet (the one being developed) uses the code in this
+    checkout, so editing main never changes how released versions' runs re-play.
+    """
+
+    def tagged(version: str) -> bool:
+        return subprocess.run(["git", "-C", str(repo), "rev-parse", "-q", "--verify",
+                               f"refs/tags/v{version}"], capture_output=True).returncode == 0
 
     def extract(version: str) -> Path:
         dest = cache / f"v{version}"
         if (dest / "deepdelve").is_dir():
             return dest
         tag = f"refs/tags/v{version}"
-        if subprocess.run(["git", "-C", str(repo), "rev-parse", "-q", "--verify", tag],
-                          capture_output=True).returncode != 0:
-            raise LookupError(version)
         tar = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", tag, "deepdelve"],
                              capture_output=True, check=True).stdout
         dest.mkdir(parents=True, exist_ok=True)
@@ -78,22 +86,27 @@ def local_replayer(repo: Path, cache: Path) -> Replayer:
             t.extractall(dest, filter="data")
         return dest
 
-    def run(version: str, seed: int, actions: str, daily_date: str | None) -> tuple[int, int]:
-        if version == __version__:
-            g = replay(seed, actions, daily_date)
-            return g.depth, g.turns
-        if not VERSION_RE.fullmatch(version):
+    def run(version: str, seed: int, actions: str,
+            daily_date: str | None) -> tuple[int, int, bool]:
+        if not VERSION_RE.fullmatch(version) or version_key(version) < MIN_VERSION:
             raise LookupError(version)
-        code = extract(version)
-        out = subprocess.run([sys.executable, "-I", "-c", SNIPPET, str(code), str(seed),
+        if tagged(version):
+            code = str(extract(version))
+        elif version == __version__:
+            code = str(ROOT)
+        else:
+            raise LookupError(version)
+        # Always in a child process, so a slow run can be cut off.
+        out = subprocess.run([sys.executable, "-I", "-c", SNIPPET, code, str(seed),
                               daily_date or ""],
-                             input=actions, capture_output=True, text=True, timeout=300)
+                             input=actions, capture_output=True, text=True,
+                             timeout=REPLAY_TIMEOUT)
         if out.returncode != 0:
             raise RuntimeError(f"re-play of {version} failed: {out.stderr[-500:]}")
         result = json.loads(out.stdout)
         if "error" in result:
             raise ValueError(result["error"])
-        return result["depth"], result["turns"]
+        return result["depth"], result["turns"], result["dead"]
 
     return run
 
@@ -119,11 +132,18 @@ def check_run(rec: dict, replayer: Replayer) -> tuple[str, int, str]:
         if daily_seed(day) != seed:
             return reject("wrong daily seed")
     try:
-        depth, turns = replayer(str(rec.get("version", "")), seed, actions, daily_date)
+        depth, turns, dead = replayer(str(rec.get("version", "")), seed, actions, daily_date)
     except LookupError:
         return reject("unknown version")
     except ValueError:
         return reject("bad actions")
+    except subprocess.TimeoutExpired:
+        return reject("too long")
+    except Exception as e:  # never let one run stop the others
+        print(f"  re-play failed: {e!r}"[:300], file=sys.stderr)
+        return reject("verify error")
+    if not dead:
+        return reject("not finished")
     if (depth, turns) != (rec.get("claimed_depth"), rec.get("claimed_turns")):
         return reject("claim mismatch")
     return "verified", depth, ""
@@ -161,6 +181,9 @@ def build_boards(verified: list[dict], today: str, current: str = __version__) -
             "current": current, "versions": versions}
 
 
+BOARD_FIELDS = "name,seed,daily_date,version,verified_depth,claimed_turns,created"
+
+
 class PocketBase:
     def __init__(self, url: str):
         self.url = url.rstrip("/")
@@ -180,11 +203,14 @@ class PocketBase:
         self.token = self.call("POST", "/api/collections/_superusers/auth-with-password",
                                {"identity": email, "password": password})["token"]
 
-    def records(self, filter_: str) -> list[dict]:
+    def records(self, filter_: str, fields: str = "") -> list[dict]:
         items, page = [], 1
         while True:
-            q = urllib.parse.urlencode({"filter": filter_, "perPage": 500, "page": page,
-                                        "sort": "created", "skipTotal": 1})
+            params = {"filter": filter_, "perPage": 500, "page": page, "sort": "created",
+                      "skipTotal": 1}
+            if fields:
+                params["fields"] = fields
+            q = urllib.parse.urlencode(params)
             batch = self.call("GET", f"/api/collections/runs/records?{q}")["items"]
             items += batch
             if len(batch) < 500:
@@ -198,6 +224,8 @@ def main(argv: list[str] | None = None, env: dict | None = None) -> int:
     p.add_argument("--out", type=Path, default=ROOT / "docs" / "leaderboard.json")
     p.add_argument("--repo", type=Path, default=ROOT)
     p.add_argument("--cache", type=Path, default=ROOT / ".verify-cache")
+    p.add_argument("--budget", type=float, default=1200,
+                   help="stop starting new re-plays after this many seconds (rest stay pending)")
     args = p.parse_args(argv)
     today = today_utc().isoformat()
 
@@ -212,15 +240,24 @@ def main(argv: list[str] | None = None, env: dict | None = None) -> int:
     pb.login(env["PB_ADMIN_EMAIL"], env["PB_ADMIN_PASSWORD"])
     replayer = local_replayer(args.repo, args.cache)
     pending = pb.records('status="pending"')
+    started, checked = time.monotonic(), 0
     for rec in pending:
+        if time.monotonic() - started >= args.budget:
+            print(f"time budget used; {len(pending) - checked} runs left for next time")
+            break
+        checked += 1
         status, depth, reason = check_run(rec, replayer)
-        pb.call("PATCH", f"/api/collections/runs/records/{rec['id']}",
-                {"status": status, "verified_depth": depth, "reason": reason})
+        try:
+            pb.call("PATCH", f"/api/collections/runs/records/{rec['id']}",
+                    {"status": status, "verified_depth": depth, "reason": reason})
+        except OSError as e:
+            print(f"{rec['id']}: couldn't save result ({e})", file=sys.stderr)
+            continue
         print(f"{rec['id']} {rec.get('name')!r} v{rec.get('version')}: {status} {reason}".rstrip())
-    verified = pb.records('status="verified"')
+    verified = pb.records('status="verified"', fields=BOARD_FIELDS)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(build_boards(verified, today), indent=1))
-    print(f"checked {len(pending)} new runs; {len(verified)} verified in total -> {args.out}")
+    print(f"checked {checked} new runs; {len(verified)} verified in total -> {args.out}")
     return 0
 
 

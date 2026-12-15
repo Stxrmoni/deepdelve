@@ -75,6 +75,16 @@ class PocketBaseTestCase(unittest.TestCase):
                                {"identity": ADMIN[0], "password": ADMIN[1]})
         assert status == 200, data
         cls.token = data["token"]
+        # Keep the migration's rate-limit rule for the test that checks it, then lift it so
+        # the many submissions these tests make in under a minute aren't refused.
+        status, settings = request("GET", "/api/settings", token=cls.token)
+        assert status == 200, settings
+        cls.rate_limits = settings["rateLimits"]
+        lifted = [dict(r, maxRequests=10000) if r["label"] == "runs:create" else r
+                  for r in cls.rate_limits["rules"]]
+        status, data = request("PATCH", "/api/settings",
+                               {"rateLimits": {"enabled": True, "rules": lifted}}, token=cls.token)
+        assert status == 200, data
 
     @classmethod
     def tearDownClass(cls):

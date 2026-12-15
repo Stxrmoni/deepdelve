@@ -79,17 +79,17 @@ def submit(game, name: str, daily_date: str | None, url: str | None = None,
         return False, "Leaderboard isn't set up yet."
     if len(game.actions) > MAX_ACTIONS:
         return False, "This run is too long to submit."
-    req = urllib.request.Request(
-        url.rstrip("/") + "/api/collections/runs/records",
-        data=json.dumps(build_payload(game, name, daily_date)).encode(),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
     try:
+        req = urllib.request.Request(
+            url.rstrip("/") + "/api/collections/runs/records",
+            data=json.dumps(build_payload(game, name, daily_date)).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
         with opener(req, timeout=TIMEOUT):
             pass
     except urllib.error.HTTPError:
         return False, "The leaderboard refused this run."
-    except (urllib.error.URLError, TimeoutError, OSError):
+    except Exception:  # offline, timeout, bad address: never crash the game
         return False, "Couldn't reach the leaderboard. Check your internet."
     return True, "Submitted! It'll show up once it's verified."

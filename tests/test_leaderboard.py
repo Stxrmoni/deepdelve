@@ -72,6 +72,10 @@ class SubmitTests(unittest.TestCase):
             raise TimeoutError()
         self.assertEqual(submit(played_game(), "T", None, url="http://x", opener=opener)[0], False)
 
+    def test_submit_bad_server_address_does_not_crash(self):
+        for url in ["foo", "http://bad host", "ftp:/x"]:
+            self.assertEqual(submit(played_game(), "T", None, url=url)[0], False, url)
+
     def test_submit_http_error(self):
         def opener(req, timeout):
             raise urllib.error.HTTPError("http://x", 400, "Bad Request", {}, None)

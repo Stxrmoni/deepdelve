@@ -96,6 +96,15 @@ class UISubmitTests(unittest.TestCase):
         ui.death_screen(win, dead_game(), submit=lambda g, n, d: calls.append(n) or (True, "ok"))
         self.assertEqual(calls, ["Bo"])
 
+    def test_failed_submit_can_be_retried(self):
+        leaderboard.save_config({"name": "Tester"})
+        results = [(False, "Couldn't reach it."), (True, "Submitted!")]
+        calls = []
+        win = FakeWin(keys("sssq"))
+        ui.death_screen(win, dead_game(), submit=lambda *a: calls.append(1) or results.pop(0))
+        self.assertEqual(len(calls), 2)
+        self.assertIn("Submitted!", win.screen())
+
     def test_failed_submit_still_lets_you_restart(self):
         leaderboard.save_config({"name": "Tester"})
         win = FakeWin(keys("sr"))

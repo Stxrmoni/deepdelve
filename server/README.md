@@ -67,6 +67,16 @@ PB_URL=http://127.0.0.1:8091 PB_ADMIN_EMAIL=you@example.com PB_ADMIN_PASSWORD='a
 
    Use a fixed address, not a temporary one. The game has the address built in.
    Anyone can open the admin dashboard at `/_/`, so the superuser password must be strong.
+
+   **Then tell PocketBase who the real players are.** Behind a tunnel, every request seems to
+   come from the tunnel itself. Without this step, the 10-runs-a-minute limit is shared by all
+   players at once. In the dashboard, open Settings → Application → **User IP proxy headers**
+   and add the header your tunnel sends:
+   - `CF-Connecting-IP` for Cloudflare Tunnel
+   - `X-Forwarded-For` for Tailscale Funnel
+
+   Only do this while PocketBase listens on `127.0.0.1`, as above. If it's reachable directly,
+   players could fake that header.
 5. **Add the GitHub secrets.** In the repo, open Settings → Secrets and variables → Actions,
    and add:
    - `PB_URL`: the public address

@@ -50,14 +50,15 @@ class ServerTests(PocketBaseTestCase):
         from deepdelve import __version__
         from tools import verify_runs
 
-        honest = Game(seed=12)
-        for _ in range(3):
-            honest.wait()
+        from .test_verify import died
+        # A hostile first submission: an old version whose code can't be re-played.
+        self.assertEqual(request("POST", RUNS, payload(version="0.2.0", name="Old"))[0], 200)
+        honest = died()
         self.assertTrue(submit(honest, "Honest", None, url=URL)[0])
-        cheat = Game(seed=13)
-        cheat.wait()
-        cheat.depth = 7  # claims 700m without getting there
-        self.assertTrue(submit(cheat, "Cheater", None, url=URL)[0])
+        # A finished run whose depth is inflated from 400m to 900m.
+        cheat = build_payload(honest, "Cheater", None)
+        cheat["claimed_depth"] += 5
+        self.assertEqual(request("POST", RUNS, cheat)[0], 200)
 
         from .pbtest import ADMIN
         with tempfile.TemporaryDirectory() as d:
@@ -68,16 +69,33 @@ class ServerTests(PocketBaseTestCase):
                      ["versions"][__version__]["all_time"]]
         self.assertIn("Honest", names)
         self.assertNotIn("Cheater", names)
-        _, data = request("GET", RUNS + "?filter=(seed=13)", token=self.token)
+        _, data = request("GET", RUNS + '?filter=(name="Old")', token=self.token)
+        self.assertEqual(data["items"][0]["reason"], "unknown version")
+        _, data = request("GET", RUNS + '?filter=(name="Cheater")', token=self.token)
         self.assertEqual((data["items"][0]["status"], data["items"][0]["reason"]),
                          ("rejected", "claim mismatch"))
         _, data = request("GET", RUNS + '?filter=(status="pending")', token=self.token)
         self.assertEqual(data["items"], [])
 
+    def test_budget_leaves_runs_pending(self):
+        import tempfile
+        from pathlib import Path
+
+        from tools import verify_runs
+
+        from .pbtest import ADMIN
+        g = Game(seed=14)
+        g.wait()
+        self.assertTrue(submit(g, "Later", None, url=URL)[0])
+        env = {"PB_URL": URL, "PB_ADMIN_EMAIL": ADMIN[0], "PB_ADMIN_PASSWORD": ADMIN[1]}
+        with tempfile.TemporaryDirectory() as d:
+            verify_runs.main(["--out", str(Path(d) / "lb.json"), "--cache", d, "--budget", "0"],
+                             env=env)
+        _, data = request("GET", RUNS + "?filter=(seed=14)", token=self.token)
+        self.assertEqual(data["items"][0]["status"], "pending")
+
     def test_rate_limit_on_creating_runs(self):
-        status, data = request("GET", "/api/settings", token=self.token)
-        self.assertEqual(status, 200)
-        limits = data["rateLimits"]
+        limits = self.rate_limits  # as the migration left them, before the tests lifted them
         self.assertTrue(limits["enabled"])
         rule = next(r for r in limits["rules"] if r["label"] == "runs:create")
         self.assertEqual((rule["maxRequests"], rule["duration"]), (10, 60))

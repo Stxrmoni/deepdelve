@@ -208,8 +208,9 @@ def death_screen(win, g: Game, submit=leaderboard.submit) -> bool:
             win.erase()
             put(win, 2, 4, submit_line)
             win.refresh()
-            submitted = True
-            _, submit_line = submit(g, name, g.daily_date)
+            submitted, submit_line = submit(g, name, g.daily_date)
+            if not submitted:
+                submit_line += "  [s] try again"
 
 
 def next_game(g: Game) -> Game:
