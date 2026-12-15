@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deep Delve replay</title>
+<meta name="claude:search" content="A replay of Deep Delve, a terminal roguelike dungeon crawler, shown as coloured ASCII on a dark stone screen. Watch a recorded run collect five keys per level and descend 100 metres at a time until it dies, with play, pause, speed, scrubbing and jump-to-depth controls. Like watching a NetHack or Rogue game recording.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Pirata+One&family=Spline+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0f0d12;--stone:#1b1820;--edge:#2e2935;--ink:#e8e2d6;--muted:#a39b8f;--torch:#f2a93b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:radial-gradient(ellipse at 50% 0,#2a1f18 0,var(--bg) 60%) fixed,var(--bg);color:var(--ink);font:16px/1.55 "Spline Sans",system-ui,sans-serif;overflow-x:clip}
+main{max-width:1000px;margin:0 auto;padding:28px 16px 48px}
+header{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 16px;margin-bottom:14px}
+h1{font:400 clamp(38px,7vw,52px)/1.05 "Pirata One",serif;margin:0;color:var(--torch);text-shadow:0 0 24px #f2a93b55}
+header p{margin:0;color:var(--muted);font-size:15px}
+.cab{background:var(--stone);border:1px solid var(--edge);border-radius:14px;padding:12px;box-shadow:0 20px 60px #000a,inset 0 1px 0 #ffffff0d}
+#scr{background:#07060a;border-radius:8px;padding:10px 8px;overflow:hidden;font:400 clamp(6.4px,calc((100vw - 74px)/48.2),15.5px)/1.18 "JetBrains Mono",ui-monospace,monospace;white-space:pre;color:#c9c4b8;min-height:12em;box-shadow:inset 0 0 40px #000}
+#scr div{height:1.18em}
+.k{color:#ffd34d;font-weight:700}.g{color:#6fdc7a;font-weight:700}.r{color:#ff5c5c;font-weight:700}
+.c{color:#5fd4ff;font-weight:700}.m{color:#d996ff;font-weight:700}.D{color:#4d4856}.B{color:#fff;font-weight:700}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
+button{font:600 15px "Spline Sans",sans-serif;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--edge);background:#26222c;color:var(--ink);cursor:pointer}
+button:hover{background:#312c38}
+button:focus-visible,input:focus-visible{outline:2px solid var(--torch);outline-offset:2px}
+#play{background:var(--torch);color:#1a1208;border-color:var(--torch);min-width:96px}
+button[aria-pressed=true]{background:#3a2f22;border-color:var(--torch);color:var(--torch)}
+#seek{flex:1 1 200px;accent-color:var(--torch);height:44px}
+#pos{font:13px "JetBrains Mono",monospace;color:var(--muted);min-width:9ch;text-align:right}
+.jumps{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;margin-top:8px}
+.jumps button{flex:none;font-size:14px;padding:0 12px}
+.note{font-size:13px;color:var(--muted);margin:10px 2px 0}
+section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:24px;margin-top:32px}
+h2{font:400 28px/1.1 "Pirata One",serif;color:var(--torch);margin:0 0 8px}
+section p,section li{color:#d6cfc3;margin:0 0 8px}
+ul{padding-left:20px;margin:0}
+a{color:var(--torch)}
+code{font:14px "JetBrains Mono",monospace;background:#26222c;padding:2px 6px;border-radius:5px;overflow-wrap:anywhere}
+.leg{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:15px}
+.leg b{font:700 16px "JetBrains Mono",monospace;text-align:center}
+#load{color:var(--muted)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Deep Delve</h1>
+<p>Find 5 keys. Take the stairs. Go 100m deeper. There is no bottom.</p>
+</header>
+
+<div class="cab">
+<div id="scr" aria-label="Game screen" role="img"><div id="load">Loading the replay…</div></div>
+<div class="bar">
+<button id="play" type="button">Play</button>
+<button id="back" type="button" aria-label="Step back">◀</button>
+<button id="fwd" type="button" aria-label="Step forward">▶</button>
+<input id="seek" type="range" min="0" max="0" value="0" aria-label="Replay position">
+<span id="pos">0/0</span>
+</div>
+<div class="bar">
+<button class="spd" data-s="1" type="button" aria-pressed="false">1×</button>
+<button class="spd" data-s="3" type="button" aria-pressed="true">3×</button>
+<button class="spd" data-s="8" type="button" aria-pressed="false">8×</button>
+</div>
+<div class="jumps" id="jumps"></div>
+</div>
+<p class="note" id="note">A real run, drawn frame by frame by the game's own code. The player is a simple bot; you can do better.</p>
+
+<section>
+<div>
+<h2>How it plays</h2>
+<ul>
+<li>Every level is a new random map with fog of war.</li>
+<li>Collect all 5 keys to unseal the stairs. The <span class="r">&gt;</span> turns <span class="g">green</span> when they open.</li>
+<li>The Entrance has no monsters. From 100m down, they get more numerous and hit harder.</li>
+<li>Monsters wait until they see you, so you can sneak past or fight them in corridors.</li>
+<li>Your depth is your score.</li>
+</ul>
+</div>
+<div>
+<h2>What you're seeing</h2>
+<div class="leg">
+<b class="c">@</b><span>you</span>
+<b class="k">k</b><span>key</span>
+<b class="g">!</b><span>healing potion</span>
+<b class="m">/ &amp;</b><span>whetstone (+attack), charm (+max HP)</span>
+<b class="r">&gt;</b><span>stairs, sealed until you have 5 keys</span>
+<b class="r">r b g s</b><span>rat, bat, goblin, skeleton</span>
+<b class="r">O W D</b><span>ogre, wraith, demon (deeper down)</span>
+</div>
+</div>
+<div>
+<h2>Play it yourself</h2>
+<p>Python 3.10+ on Linux or macOS, no dependencies.</p>
+<p><code>git clone https://github.com/Stxrmoni/deepdelve.git</code></p>
+<p><code>cd deepdelve &amp;&amp; python3 -m deepdelve</code></p>
+<p><a href="https://github.com/Stxrmoni/deepdelve">Source on GitHub</a></p>
+<p>Replay this exact dungeon with <code>--seed <span id="seed">5</span></code>.</p>
+</div>
+</section>
+</main>
+
+<script>
+{
+const DATA = "__DATA__";
+const scr = document.getElementById('scr'), seek = document.getElementById('seek'),
+  pos = document.getElementById('pos'), play = document.getElementById('play'),
+  jumps = document.getElementById('jumps');
+let frames = [], i = 0, speed = 3, timer = null;
+
+const esc = s => s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const H = 24;
+
+function row(text, col) {
+  let out = '', run = '', cur = col[0];
+  for (let x = 0; x < text.length; x++) {
+    if (col[x] !== cur) { out += span(run, cur); run = ''; cur = col[x]; }
+    run += text[x];
+  }
+  return out + span(run, cur);
+}
+const span = (t, c) => !t ? '' : c === '0' ? esc(t) : `<span class="${c}">${esc(t)}</span>`;
+
+function show(n) {
+  i = Math.max(0, Math.min(frames.length - 1, n));
+  const f = frames[i];
+  let html = '';
+  for (let y = 0; y < H; y++) html += `<div>${row(f[y], f[y + H]) || ' '}</div>`;
+  scr.innerHTML = html;
+  seek.value = i;
+  pos.textContent = `${i + 1}/${frames.length}`;
+}
+
+function stop() { clearInterval(timer); timer = null; play.textContent = 'Play'; }
+function start() {
+  if (i >= frames.length - 1) show(0);
+  play.textContent = 'Pause';
+  timer = setInterval(() => {
+    if (i >= frames.length - 1) return stop();
+    show(i + 1);
+  }, 1000 / (4 * speed));
+}
+
+play.addEventListener('click', () => timer ? stop() : start());
+document.getElementById('back').addEventListener('click', () => { stop(); show(i - 1); });
+document.getElementById('fwd').addEventListener('click', () => { stop(); show(i + 1); });
+seek.addEventListener('input', () => show(+seek.value));
+for (const b of document.querySelectorAll('.spd')) b.addEventListener('click', () => {
+  speed = +b.dataset.s;
+  for (const o of document.querySelectorAll('.spd')) o.setAttribute('aria-pressed', o === b);
+  if (timer) { stop(); start(); }
+});
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' && e.key !== ' ') return;
+  if (e.key === ' ') { e.preventDefault(); timer ? stop() : start(); }
+  if (e.key === 'ArrowRight') { stop(); show(i + 1); }
+  if (e.key === 'ArrowLeft') { stop(); show(i - 1); }
+});
+
+async function load() {
+  try {
+    const bytes = Uint8Array.from(atob(DATA), c => c.charCodeAt(0));
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    const data = await new Response(stream).json();
+    frames = data.frames;
+    seek.max = frames.length - 1;
+    document.getElementById('seed').textContent = data.seed;
+    // a jump button for each depth reached, plus the end
+    const marks = [];
+    frames.forEach((f, n) => {
+      const m = f[0].match(/DEPTH: (\S+)/);
+      if (m && !marks.some(k => k.label === m[1])) marks.push({ label: m[1], n });
+    });
+    marks.push({ label: 'The end', n: frames.length - 1 });
+    jumps.innerHTML = marks.map(k => `<button type="button" data-n="${k.n}">${esc(k.label)}</button>`).join('');
+    for (const b of jumps.querySelectorAll('button')) b.addEventListener('click', () => { stop(); show(+b.dataset.n); });
+    show(0);
+    start();
+  } catch (err) {
+    scr.innerHTML = '<div>This browser could not unpack the replay.</div>';
+  }
+}
+load();
+}
+</script>
+</body>
+</html>

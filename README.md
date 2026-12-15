@@ -2,24 +2,14 @@
 
 A terminal dungeon crawler about going **down**.
 
+![Deep Delve gameplay: collecting keys and fighting a rat at 100m](docs/demo.gif)
+
+**[▶ Watch a full run in your browser](https://stxrmoni.github.io/deepdelve/)**: a bot plays from the
+Entrance down to 700m, with every frame drawn by the game itself.
+
 Every level is a freshly generated cave. Find the **5 keys** hidden in its rooms, carry them to the
 sealed **staircase**, and descend another 100 metres. The Entrance is quiet. Below it, things get
 worse with every step. There is no bottom. How deep can you get?
-
-```
- DEPTH: 300m          HP: 26/29   [#########-]  KEYS: 3/5
- ATK: 3-5   POTIONS: 2   KILLS: 11   TURN: 412   ?=help
-####.......k..######.........##########
-####!.................................#
-####.........b######....@.............#
-####################.........####.....#
-######....k#########.........####.....#
-######.....############..########....>#
-######.........................g......#
-
- You find a key! (3/5)
- The bat hits you for 2.
-```
 
 ## Play
 
@@ -81,6 +71,13 @@ python3 -m unittest discover
 The game rules live in `deepdelve/game.py` and contain no curses code, so they're fully testable.
 Map generation is in `deepdelve/mapgen.py`, and the curses front end is in `deepdelve/ui.py`.
 Difficulty is tuned by `monster_count`, `scaled_stats` and `MONSTER_KINDS` in `game.py`.
+
+To rebuild the web replay (`docs/index.html`) and the GIF (`docs/demo.gif`) after changing the
+game, run the command below. The GIF step needs Pillow (`pip install pillow`).
+
+```bash
+python3 tools/replay.py --seed 5
+```
 
 ## License
 
