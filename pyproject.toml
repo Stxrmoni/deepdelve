@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "deepdelve"
+version = "0.1.0"
+description = "A terminal dungeon crawler: find 5 keys, take the stairs, go deeper."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+classifiers = [
+    "Environment :: Console :: Curses",
+    "Topic :: Games/Entertainment :: Role-Playing",
+    "Programming Language :: Python :: 3",
+]
+
+[project.scripts]
+deepdelve = "deepdelve.__main__:main"
+
+[tool.setuptools]
+packages = ["deepdelve"]
