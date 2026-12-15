@@ -17,7 +17,7 @@ worse with every step. There is no bottom. How deep can you get?
 
 ### Windows: download and double-click
 
-**[⬇ Download DeepDelve.exe](https://github.com/Stxrmoni/deepdelve/releases/latest/download/DeepDelve.exe)**
+**[⬇ Download DeepDelve.exe](https://github.com/Stxrmoni/deepdelve/releases/latest/download/DeepDelve.exe)** · or get it on **[itch.io](https://starmoney.itch.io/deep-delve)**
 
 You don't need Python. The game opens in its own console window.
 
