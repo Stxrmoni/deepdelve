@@ -95,6 +95,9 @@ class Game:
         self.kills = 0
         self.dead = False
         self.killed_by = ""
+        self.potions_drunk = 0  # these three feed achievements (see achievements.py)
+        self.damage_taken = 0
+        self.lowest_hp = self.max_hp  # lowest HP while still alive
         self.messages: list[str] = []
         self.new_level()
         self.log("You stand at the entrance. Find 5 keys, then take the stairs down.")
@@ -242,6 +245,7 @@ class Game:
             self.log("You are already at full health.")
             return False
         self.potions -= 1
+        self.potions_drunk += 1
         healed = min(POTION_HEAL, self.max_hp - self.hp)
         self.hp += healed
         self.log(f"You drink a potion and recover {healed} HP.")
@@ -295,6 +299,9 @@ class Game:
     def _monster_attacks(self, m: Monster) -> None:
         dmg = self.rng.randint(max(1, m.dmg - 1), m.dmg + 1)
         self.hp -= dmg
+        self.damage_taken += dmg
+        if self.hp > 0:
+            self.lowest_hp = min(self.lowest_hp, self.hp)
         self.log(f"The {m.name} hits you for {dmg}.")
         if self.hp <= 0:
             self.hp = 0

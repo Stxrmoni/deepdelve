@@ -5,7 +5,7 @@ from __future__ import annotations
 import curses
 import random
 
-from . import leaderboard, runlog
+from . import achievements, leaderboard, runlog
 from .chained import CHAIN_MAX, ChainedGame
 from .coop import CoopGame
 from .game import KEYS_NEEDED, Game, depth_label
@@ -302,8 +302,11 @@ def death_screen(win, g: Game, submit=leaderboard.submit, claim=leaderboard.clai
         f"Kills: {g.kills}    {'Rounds' if coop else 'Turns'}: {g.turns}    Seed: {g.seed}"
         + ("    DAILY " + g.daily_date if g.daily_date else ""),
         "",
-        "[r] descend again    [q] quit",
+        "[r] descend again    [q] quit    [a] achievements",
     ]
+    won = [a.name for a in achievements.earned(achievements.stats_of(g))]
+    if won:
+        lines.insert(4, "Achievements this run: " + ", ".join(won))
     submit_line = "[s] submit to leaderboard    [n] change name"
     submitted = False
     while True:
@@ -316,6 +319,9 @@ def death_screen(win, g: Game, submit=leaderboard.submit, claim=leaderboard.clai
             return True
         if k in (ord("q"), ord("Q"), 27):
             return False
+        if k in (ord("a"), ord("A")):
+            achievements_screen(win)
+            continue
         if k in (ord("n"), ord("N")):
             # Also the way back if runs stop showing up (say, a mistyped recovery code).
             get_account(win, claim, recover, leaderboard.load_config().get("name", ""))
@@ -335,6 +341,49 @@ def death_screen(win, g: Game, submit=leaderboard.submit, claim=leaderboard.clai
             submitted, submit_line = submit(g, name, g.daily_date, key=key)
             if not submitted:
                 submit_line += "  [s] try again"
+
+
+def achievements_screen(win, fetch=leaderboard.fetch_earned, equip=leaderboard.equip) -> None:
+    """List the achievements; Enter wears (or removes) the selected one on the website."""
+    cfg = leaderboard.load_config()
+    name, key = cfg.get("name", ""), cfg.get("key", "")
+    if not (leaderboard.valid_name(name) and key):
+        message(win, ["ACHIEVEMENTS",
+                      "Submit a run first to claim a name. Your achievements will show up here."])
+        return
+    got = fetch(name)
+    if got is None:
+        message(win, ["ACHIEVEMENTS", "Couldn't reach the website. Check your internet."])
+        return
+    earned, worn = set(got[0]), got[1]
+    cur, status = 0, "Enter: wear or remove the selected one    q: back"
+    while True:
+        win.erase()
+        put(win, 1, 2, f"ACHIEVEMENTS for {name}  ({len(earned)}/{len(achievements.CATALOGUE)})",
+            curses.A_BOLD)
+        for i, a in enumerate(achievements.CATALOGUE):
+            mark = "[x]" if a.id in earned else "[ ]"
+            tag = "  (worn)" if a.id == worn else ""
+            put(win, 3 + i, 2, f"{'>' if i == cur else ' '} {mark} {a.name}: {a.description}{tag}",
+                curses.A_BOLD if i == cur else 0)
+        put(win, 4 + len(achievements.CATALOGUE), 2, status)
+        win.refresh()
+        k = win.getch()
+        if k in (ord("q"), ord("Q"), 27):
+            return
+        if k in (ord("j"), curses.KEY_DOWN):
+            cur = min(cur + 1, len(achievements.CATALOGUE) - 1)
+        elif k in (ord("k"), curses.KEY_UP):
+            cur = max(cur - 1, 0)
+        elif k in (10, 13, curses.KEY_ENTER):
+            a = achievements.CATALOGUE[cur]
+            if a.id not in earned:
+                status = f"{a.name} is not earned yet."
+                continue
+            flair = "" if a.id == worn else a.id
+            ok, status = equip(name, key, flair)
+            if ok:
+                worn = flair
 
 
 def next_game(g: Game) -> Game:
@@ -567,7 +616,7 @@ def menu(win) -> str | None:
         put(win, 2, 4, "DEEP DELVE", curses.A_BOLD)
         for i, (key, label) in enumerate(MENU):
             put(win, 5 + i, 4, f"[{key}] {label}")
-        put(win, 6 + len(MENU), 4, "[q] quit")
+        put(win, 6 + len(MENU), 4, "[a] achievements    [q] quit")
         win.refresh()
         k = win.getch()
         if k == ord("1"):
@@ -578,6 +627,9 @@ def menu(win) -> str | None:
             return "coop"
         if k == ord("4"):
             return "chained"
+        if k in (ord("a"), ord("A")):
+            achievements_screen(win)
+            continue
         if k == ord("5"):
             return "hardcore"
         if k == ord("6"):

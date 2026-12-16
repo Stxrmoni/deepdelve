@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from deepdelve import __version__  # noqa: E402
+from deepdelve import __version__, achievements  # noqa: E402
 from deepdelve.leaderboard import (MAX_ACTIONS, key_hash, recovery_hash,  # noqa: E402
                                    valid_name)
 from deepdelve.runlog import daily_seed, replay, today_utc  # noqa: E402
@@ -68,7 +68,11 @@ try:
 except ValueError:
     print(json.dumps({"error": "bad actions"}))
 else:
-    print(json.dumps({"depth": g.depth, "turns": g.turns, "dead": g.dead}))
+    stat = lambda n: getattr(g, n, None)
+    print(json.dumps({"depth": g.depth, "turns": g.turns, "dead": g.dead, "stats": {
+        "mode": getattr(g, "mode", "solo"), "depth": g.depth, "kills": getattr(g, "kills", 0),
+        "turns": g.turns, "daily": bool(g.daily_date), "potions": stat("potions_drunk"),
+        "damage": stat("damage_taken"), "lowest_hp": stat("lowest_hp")}}))
 """
 
 
@@ -121,17 +125,18 @@ def local_replayer(repo: Path, cache: Path) -> Replayer:
             raise LookupError(version)
         if "error" in result:
             raise ValueError(result["error"])
-        return result["depth"], result["turns"], result["dead"]
+        return result["depth"], result["turns"], result["dead"], result.get("stats", {})
 
     return run
 
 
-def check_run(rec: dict, replayer: Replayer,
-              players: dict | None = None) -> tuple[str, int, str]:
+def check_run(rec: dict, replayer: Replayer, players: dict | None = None,
+              stats_out: dict | None = None) -> tuple[str, int, str]:
     """Returns (status, verified_depth, reason).
 
     `players` maps lower-case names to player records; when given, the run's key
-    must belong to the name's owner.
+    must belong to the name's owner. `stats_out`, when given, is filled with the
+    re-played run's stats (for achievements) if the replayer reports them.
     """
 
     def reject(reason: str) -> tuple[str, int, str]:
@@ -165,7 +170,8 @@ def check_run(rec: dict, replayer: Replayer,
         if daily_seed(day) != seed:
             return reject("wrong daily seed")
     try:
-        depth, turns, dead = replayer(str(rec.get("version", "")), seed, actions, daily_date, mode)
+        result = replayer(str(rec.get("version", "")), seed, actions, daily_date, mode)
+        depth, turns, dead = result[:3]
     except LookupError:
         return reject("unknown version")
     except ValueError:
@@ -179,6 +185,8 @@ def check_run(rec: dict, replayer: Replayer,
         return reject("not finished")
     if (depth, turns) != (rec.get("claimed_depth"), rec.get("claimed_turns")):
         return reject("claim mismatch")
+    if stats_out is not None and len(result) > 3:
+        stats_out.update(result[3])
     return "verified", depth, ""
 
 
@@ -202,7 +210,18 @@ def _ranked(runs: list[dict], coop: bool = False) -> list[dict]:
     return rows
 
 
-def build_boards(verified: list[dict], today: str, current: str = __version__) -> dict:
+def earned_by_player(verified: list[dict]) -> dict:
+    """lower-case name -> (display name, sorted achievement ids), over all verified runs."""
+    out: dict[str, tuple[str, set]] = {}
+    for r in verified:
+        name, ids = out.setdefault(r["name"].lower(), (r["name"], set()))
+        if r.get("stats"):
+            ids.update(a.id for a in achievements.earned(r["stats"]))
+    return {k: (n, sorted(ids)) for k, (n, ids) in out.items()}
+
+
+def build_boards(verified: list[dict], today: str, current: str = __version__,
+                 flairs: dict | None = None) -> dict:
     by_version: dict[str, list[dict]] = {current: []}
     for r in verified:
         by_version.setdefault(r["version"], []).append(r)
@@ -224,11 +243,17 @@ def build_boards(verified: list[dict], today: str, current: str = __version__) -
         # solo stays at the top level; co-op has its own board beside it
         versions[v] = {**board(solo, False), "coop": board(coop, True),
                        "chained": board(chained, True), "hardcore": board(hardcore, False)}
+    flairs = flairs or {}
+    players = {k: {"name": n, "achievements": ids,
+                   "flair": flairs.get(k, "") if flairs.get(k, "") in ids else ""}
+               for k, (n, ids) in earned_by_player(verified).items()}
+    catalogue = [{"id": a.id, "name": a.name, "flair": a.flair, "description": a.description}
+                 for a in achievements.CATALOGUE]
     return {"updated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "current": current, "versions": versions}
+            "current": current, "versions": versions, "players": players, "catalogue": catalogue}
 
 
-BOARD_FIELDS = "name,seed,daily_date,version,verified_depth,claimed_turns,created,mode,partner"
+BOARD_FIELDS = "name,seed,daily_date,version,verified_depth,claimed_turns,created,mode,partner,stats"
 
 
 class PocketBase:
@@ -268,7 +293,7 @@ class PocketBase:
 
 def load_players(pb) -> dict:
     return {p["name"].lower(): p
-            for p in pb.records("", fields="id,name,key_hash,recovery_hash", collection="players")}
+            for p in pb.records("", fields="id,name,key_hash,recovery_hash,flair", collection="players")}
 
 
 def apply_recoveries(pb, players: dict, pending: list[dict] | None = None) -> None:
@@ -289,6 +314,31 @@ def apply_recoveries(pb, players: dict, pending: list[dict] | None = None) -> No
             print(f"recovery {rec['id']}: couldn't save ({e})", file=sys.stderr)
             continue
         print(f"recovery {rec['id']} for {rec.get('name')!r}: {'applied' if ok else 'rejected'}")
+
+
+def apply_equips(pb, verified: list[dict], pending: list[dict] | None = None) -> None:
+    """Set the flair a player asked for, when the key is theirs and they've earned it."""
+    if pending is None:
+        pending = pb.records('status="pending"', collection="equips")
+    if not pending:
+        return
+    players = load_players(pb)
+    earned = {k: set(ids) for k, (_, ids) in earned_by_player(verified).items()}
+    for rec in pending:
+        name = str(rec.get("name", "")).lower()
+        owner = players.get(name)
+        flair = rec.get("flair", "")
+        ok = (bool(owner) and key_hash(rec.get("key") or "") == owner["key_hash"]
+              and (flair == "" or flair in earned.get(name, set())))
+        try:
+            if ok:
+                pb.call("PATCH", f"/api/collections/players/records/{owner['id']}", {"flair": flair})
+            pb.call("PATCH", f"/api/collections/equips/records/{rec['id']}",
+                    {"status": "applied" if ok else "rejected", "key": ""})
+        except OSError as e:
+            print(f"equip {rec['id']}: couldn't save ({e})", file=sys.stderr)
+            continue
+        print(f"equip {rec['id']} for {rec.get('name')!r}: {'applied' if ok else 'rejected'}")
 
 
 def main(argv: list[str] | None = None, env: dict | None = None) -> int:
@@ -313,8 +363,10 @@ def main(argv: list[str] | None = None, env: dict | None = None) -> int:
     pb.login(env["PB_ADMIN_EMAIL"], env["PB_ADMIN_PASSWORD"])
     checked = process(pb, local_replayer(args.repo, args.cache), args.budget)
     verified = pb.records('status="verified"', fields=BOARD_FIELDS)
+    apply_equips(pb, verified)
+    flairs = {k: p.get("flair", "") for k, p in load_players(pb).items()}
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(build_boards(verified, today), indent=1))
+    args.out.write_text(json.dumps(build_boards(verified, today, flairs=flairs), indent=1))
     print(f"checked {checked} new runs; {len(verified)} verified in total -> {args.out}")
     return 0
 
@@ -333,8 +385,11 @@ def process(pb, replayer: Replayer, budget: float) -> int:
             print(f"time budget used; {len(pending) - checked} runs left for next time")
             break
         checked += 1
-        status, depth, reason = check_run(rec, replayer, players)
+        stats: dict = {}
+        status, depth, reason = check_run(rec, replayer, players, stats)
         update = {"status": status, "verified_depth": depth, "reason": reason, "key": ""}
+        if status == "verified" and stats:
+            update["stats"] = stats
         owner = players.get(str(rec.get("name", "")).lower())
         if status == "verified" and owner:
             update["name"] = owner["name"]  # the board shows the name as it was claimed

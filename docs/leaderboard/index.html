@@ -32,6 +32,11 @@ td{padding:8px 6px;border-bottom:1px solid #26222c;vertical-align:middle}
 tr:last-child td{border-bottom:0}
 td.rank{color:var(--muted);width:2.2em;font-family:"JetBrains Mono",monospace}
 td.name{font-weight:600;overflow-wrap:anywhere}
+.flair{margin-left:4px;cursor:help}
+.ach{list-style:none;padding:0;margin:0 0 12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:8px}
+.ach li{background:#26222c;border:1px solid var(--edge);border-radius:10px;padding:8px 10px}
+.ach .sym{font-size:20px;margin-right:6px}.ach small{display:block;color:var(--muted)}
+#who{font:inherit;padding:8px;border-radius:8px;border:1px solid var(--edge);background:#14111a;color:var(--ink);margin:0 8px 10px 0}
 td.depth{color:var(--torch);font:700 15px "JetBrains Mono",monospace;white-space:nowrap}
 td.num,td.seed{font-family:"JetBrains Mono",monospace;color:var(--muted);white-space:nowrap}
 tr.top1 td.rank{color:#ffd34d}
@@ -73,6 +78,15 @@ footer{color:var(--muted);font-size:14px}
   <div id="all"></div>
 </section>
 
+<section aria-labelledby="ach-h">
+  <div class="head"><h2 id="ach-h">Achievements</h2></div>
+  <p class="empty">Earn them by playing. Open <b>[a] achievements</b> in the game to wear one beside your name here.</p>
+  <label for="who">Look up a player</label><br>
+  <input id="who" maxlength="16" autocomplete="off" placeholder="name">
+  <span id="whoinfo" class="sub"></span>
+  <ul class="ach" id="catalogue"></ul>
+</section>
+
 <footer>
   <p>Play today's daily with <code>deepdelve --daily</code>, or two players on one keyboard with
   <code>deepdelve --coop</code>, <code>deepdelve --chained</code> or <code>deepdelve --hardcore</code>. When you die, press <code>s</code> to submit.
@@ -112,6 +126,44 @@ function copyButton(seed) {
   return b;
 }
 
+function flairOf(name) {
+  const p = data && data.players && data.players[String(name).toLowerCase()];
+  if (!p || !p.flair) return null;
+  return (data.catalogue || []).find((a) => a.id === p.flair) || null;
+}
+
+function nameCell(label) {
+  const td = el("td", "name");
+  String(label).split(" + ").forEach((n, i) => {
+    if (i) td.appendChild(document.createTextNode(" + "));
+    td.appendChild(document.createTextNode(n));
+    const a = flairOf(n);
+    if (a) {
+      const f = el("span", "flair", a.flair);
+      f.title = a.name + ": " + a.description;
+      td.appendChild(f);
+    }
+  });
+  return td;
+}
+
+function renderAchievements() {
+  const who = $("who").value.trim().toLowerCase();
+  const p = data && data.players && data.players[who];
+  const have = new Set(p ? p.achievements : []);
+  $("whoinfo").textContent = who ? (p ? p.name + " has " + have.size + " of " + (data.catalogue || []).length
+                                     : "No player with that name has a verified run yet.") : "";
+  $("catalogue").replaceChildren(...((data && data.catalogue) || []).map((a) => {
+    const li = el("li");
+    li.style.opacity = who && p && !have.has(a.id) ? "0.45" : "1";
+    li.appendChild(el("span", "sym", a.flair));
+    li.appendChild(el("b", "", a.name));
+    li.appendChild(el("small", "", a.description));
+    return li;
+  }));
+}
+$("who").addEventListener("input", renderAchievements);
+
 function table(rows, emptyText, command) {
   if (!rows || rows.length === 0) {
     const p = el("p", "empty", emptyText + " Be the first: ");
@@ -127,7 +179,7 @@ function table(rows, emptyText, command) {
   rows.forEach((r, i) => {
     const tr = el("tr", i === 0 ? "top1" : "");
     tr.appendChild(el("td", "rank", String(i + 1)));
-    tr.appendChild(el("td", "name", String(r.name)));
+    tr.appendChild(nameCell(r.name));
     tr.appendChild(el("td", "depth", depthLabel(Number(r.depth))));
     tr.appendChild(el("td", "num hide-sm", String(r.turns)));
     const seed = el("td", "seed");
@@ -166,6 +218,7 @@ function render() {
   sel.value = versions.includes(wanted) ? wanted : (data && data.current) || versions[0] || "";
   $("mode").value = ["coop", "chained", "hardcore"].includes(params.get("m")) ? params.get("m") : "solo";
   show();
+  renderAchievements();
   if (data && data.updated) {
     $("updated").textContent = "Updated " + new Date(data.updated).toLocaleString() + ".";
   }

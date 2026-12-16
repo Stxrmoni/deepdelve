@@ -70,6 +70,14 @@ other can carry on: take the stairs and the fallen player gets back up with half
 when you both fall. Co-op runs go on their own leaderboard, as "You + Partner". Online co-op with a room code is
 planned.
 
+### Achievements
+
+Milestones (depth, kills, turns) and challenges (no potions, no damage, close calls, hardcore and co-op
+feats). They're earned from runs the server has re-played and verified, so they can't be faked. Press `a`
+in the menu or on the death screen to wear one: it shows beside your name on the website boards. The
+death screen also tells you which achievements the run you just finished earned. New achievements get
+added over time and are awarded retroactively to runs that already qualify.
+
 ### Hardcore (one player, one life, starts deep)
 
 `deepdelve --hardcore`, or pick it from the menu. You start at 500m with 32 HP, a stronger attack and

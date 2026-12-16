@@ -25,5 +25,6 @@ class HardcoreGame(Game):
         self.hp = self.max_hp
         self.attack = 2 + START_DEPTH // 2
         self.potions = START_POTIONS
+        self.lowest_hp = self.hp
         self.messages.clear()
         self.log(f"You start at {depth_label(self.depth)}. Every staircase drops you {STEP} levels. One life.")

@@ -148,6 +148,35 @@ def recover_name(name: str, code: str, url: str | None = None,
     return True, "Recovery sent. If the code is right, the name is yours within ~15 minutes.", key
 
 
+SITE_URL = "https://stxrmoni.github.io/deepdelve"
+
+
+def equip(name: str, key: str, flair: str, url: str | None = None,
+          opener=urllib.request.urlopen) -> tuple[bool, str]:
+    """Ask to wear an achievement ('' to take it off). It applies within ~15 minutes."""
+    url = server_url() if url is None else url
+    if not url:
+        return False, "Leaderboard isn't set up yet."
+    try:
+        _post(url, "equips", {"name": name, "key": key, "flair": flair, "status": "pending"}, opener)
+    except urllib.error.HTTPError:
+        return False, "The leaderboard refused that. Try again in a minute."
+    except Exception:
+        return False, "Couldn't reach the leaderboard. Check your internet."
+    return True, "Sent. It shows on the website within ~15 minutes."
+
+
+def fetch_earned(name: str, opener=urllib.request.urlopen) -> tuple[list[str], str] | None:
+    """(earned achievement ids, equipped id) from the public board, or None if offline."""
+    try:
+        with opener(SITE_URL + "/leaderboard.json", timeout=TIMEOUT) as r:
+            data = json.loads(r.read())
+    except Exception:
+        return None
+    p = (data.get("players") or {}).get(name.lower()) or {}
+    return list(p.get("achievements", [])), p.get("flair", "")
+
+
 def _partner(game, account: str) -> str:
     """The co-op player who isn't the account holder ('' for solo)."""
     if getattr(game, "mode", "solo") not in ("coop", "chained"):
