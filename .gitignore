@@ -8,3 +8,4 @@ dist/
 .verify-cache/
 server/pb_data/
 docs/leaderboard.json
+docs/play/deepdelve.json

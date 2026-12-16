@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Deep Delve">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0f0d12">
+<title>Deep Delve - play in your browser</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Pirata+One&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#0f0d12;--stone:#1b1820;--edge:#2e2935;--ink:#e8e2d6;--muted:#a39b8f;--torch:#f2a93b}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif;overscroll-behavior:none}
+body{display:flex;flex-direction:column;align-items:center;padding:env(safe-area-inset-top) 10px env(safe-area-inset-bottom);user-select:none;-webkit-user-select:none;touch-action:manipulation}
+h1{font:400 40px/1 "Pirata One",serif;color:var(--torch);margin:14px 0 4px;text-shadow:0 0 24px #f2a93b55}
+.wrap{width:100%;max-width:560px;display:flex;flex-direction:column;flex:1;min-height:0}
+.hud{font:700 13px/1.5 "JetBrains Mono",monospace;display:flex;flex-wrap:wrap;gap:2px 14px;padding:6px 4px;color:#c9c4b8}
+.hp{color:#6fdc7a}.low{color:#ff5c5c}.keys{color:#ffd34d}
+#map{background:#07060a;border-radius:8px;padding:6px 4px;font:400 17px/1.15 "JetBrains Mono",monospace;white-space:pre;color:#c9c4b8;overflow:hidden;box-shadow:inset 0 0 40px #000;min-height:calc(17 * 1.15em + 12px)}
+#map div{height:1.15em}
+.k{color:#ffd34d;font-weight:700}.p{color:#6fdc7a;font-weight:700}.i{color:#5fd4ff;font-weight:700}
+.M{color:#ff6b6b;font-weight:700}.A{color:#5fd4ff;font-weight:700}.g{color:#6fdc7a;font-weight:700}.r{color:#ff5c5c;font-weight:700}
+.w,.d{color:#4d4856}
+#log{font:13px/1.4 "JetBrains Mono",monospace;color:var(--muted);min-height:4.2em;padding:6px 4px}
+#log div:last-child{color:var(--ink)}
+.pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;width:min(62vw,220px)}
+.controls{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:6px 4px 14px;margin-top:auto}
+button{font:600 17px system-ui,sans-serif;min-height:56px;border-radius:12px;border:1px solid var(--edge);background:#26222c;color:var(--ink);padding:0 14px}
+button:active{background:#3a2f22;border-color:var(--torch)}
+.side{display:flex;flex-direction:column;gap:8px;flex:1;max-width:160px}
+.big{background:var(--torch);color:#1a1208;border-color:var(--torch)}
+.menu{display:flex;flex-direction:column;gap:12px;width:100%;max-width:420px;margin-top:18px}
+.menu p{color:var(--muted);margin:0 0 4px}
+.card{background:var(--stone);border:1px solid var(--edge);border-radius:14px;padding:16px;margin-top:12px}
+.card h2{font:400 28px "Pirata One",serif;margin:0 0 6px;color:#ff5c5c}
+.hide{display:none!important}
+a{color:var(--torch)}
+small{color:var(--muted)}
+</style>
+</head>
+<body>
+<h1>Deep Delve</h1>
+
+<div id="loading" class="menu"><p id="loadmsg">Loading the dungeon&hellip; (first time takes a few seconds)</p></div>
+
+<div id="menu" class="menu hide">
+  <p>Find 5 keys on each level, then take the stairs down. One life.</p>
+  <button class="big" id="solo">New run</button>
+  <button id="daily">Today's daily dungeon</button>
+  <small id="best"></small>
+  <small>On iPhone: tap Share, then <b>Add to Home Screen</b> to play it like an app.
+  The terminal version is on <a href="https://github.com/Stxrmoni/deepdelve">GitHub</a>; the
+  <a href="../leaderboard/">leaderboard</a> is for terminal runs for now.</small>
+</div>
+
+<div id="game" class="wrap hide">
+  <div class="hud" id="hud"></div>
+  <div id="map"></div>
+  <div id="log"></div>
+  <div id="dead" class="card hide">
+    <h2>You died</h2><div id="deadmsg"></div>
+    <div style="display:flex;gap:8px;margin-top:12px"><button class="big" id="again" style="flex:1">Descend again</button><button id="tomenu" style="flex:1">Menu</button></div>
+  </div>
+  <div class="controls" id="controls">
+    <div class="pad" id="pad">
+      <button data-a="y">&#8598;</button><button data-a="k">&#8593;</button><button data-a="u">&#8599;</button>
+      <button data-a="h">&#8592;</button><button data-a="." title="wait">&middot;</button><button data-a="l">&rarr;</button>
+      <button data-a="b">&#8601;</button><button data-a="j">&#8595;</button><button data-a="n">&#8600;</button>
+    </div>
+    <div class="side">
+      <button data-a="p" id="potion">Potion</button>
+      <button id="menubtn">Menu</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const ROWS = 17;
+let py, mode = "solo";
+
+function cols() {
+  const w = Math.min(window.innerWidth, 560) - 28;
+  return Math.max(15, Math.min(61, Math.floor(w / 10.2)));
+}
+const CLS = {"@":"A","M":"M","k":"k","!":"p","/":"i","&":"i",">":"g","X":"r","w":"w",",":"d"};
+function esc(s){return s.replace(/&/g,"&amp;").replace(/</g,"&lt;")}
+
+function render() {
+  const v = JSON.parse(py.runPython(`import deepdelve.webapi as w; w.view(${cols()}, ${ROWS})`));
+  const h = v.hud;
+  $("hud").innerHTML =
+    `<span>DEPTH ${esc(h.depth)}${h.daily ? " DAILY" : ""}</span>` +
+    `<span class="${h.hp <= h.max_hp * 0.3 ? "low" : "hp"}">HP ${h.hp}/${h.max_hp}</span>` +
+    `<span class="keys">KEYS ${h.keys}/${h.need}</span>` +
+    `<span>ATK ${h.attack}-${h.attack+2}</span><span>POTIONS ${h.potions}</span><span>KILLS ${h.kills}</span>`;
+  let out = "";
+  for (let y = 0; y < v.glyphs.length; y++) {
+    let row = "", run = "", cur = null;
+    const g = v.glyphs[y], c = v.cls[y];
+    for (let x = 0; x < g.length; x++) {
+      const k = CLS[c[x]] || "";
+      if (k !== cur) { if (run) row += cur ? `<span class="${cur}">${run}</span>` : run; run = ""; cur = k; }
+      run += esc(g[x]);
+    }
+    if (run) row += cur ? `<span class="${cur}">${run}</span>` : run;
+    out += `<div>${row}</div>`;
+  }
+  $("map").innerHTML = out;
+  $("log").innerHTML = v.messages.map(m => `<div>${esc(m)}</div>`).join("");
+  $("potion").textContent = `Potion (${h.potions})`;
+  if (h.dead) {
+    $("deadmsg").textContent = `Killed by a ${h.killed_by} at ${h.depth}. Kills: ${h.kills}, turns: ${h.turns}. Seed ${h.seed}.`;
+    $("dead").classList.remove("hide"); $("controls").classList.add("hide");
+    const key = "dd-best-" + mode, prev = +localStorage.getItem(key) || 0;
+    if (h.level > prev) localStorage.setItem(key, h.level);
+  }
+}
+
+function act(a) {
+  py.runPython(`import deepdelve.webapi as w; w.act(${JSON.stringify(a)})`);
+  render();
+}
+function start(daily) {
+  mode = daily ? "daily" : "solo";
+  py.runPython(`import deepdelve.webapi as w; w.start(daily=${daily ? "True" : "False"})`);
+  $("menu").classList.add("hide"); $("game").classList.remove("hide");
+  $("dead").classList.add("hide"); $("controls").classList.remove("hide");
+  render();
+}
+function showMenu() {
+  $("game").classList.add("hide"); $("menu").classList.remove("hide");
+  const s = localStorage.getItem("dd-best-solo"), d = localStorage.getItem("dd-best-daily");
+  $("best").textContent = (s || d) ? `Your best depth: ${s ? "solo level " + s : ""}${s && d ? ", " : ""}${d ? "daily level " + d : ""}` : "";
+}
+
+document.querySelectorAll("[data-a]").forEach(b =>
+  b.addEventListener("pointerdown", e => { e.preventDefault(); act(b.dataset.a); }));
+$("solo").onclick = () => start(false);
+$("daily").onclick = () => start(true);
+$("again").onclick = () => start(false);
+$("tomenu").onclick = $("menubtn").onclick = showMenu;
+window.addEventListener("resize", () => { if (py && !$("game").classList.contains("hide")) render(); });
+const KEYMAP = {ArrowUp:"k",ArrowDown:"j",ArrowLeft:"h",ArrowRight:"l",h:"h",j:"j",k:"k",l:"l",y:"y",u:"u",b:"b",n:"n",
+  w:"k",a:"h",s:"j",d:"l",q:"y",e:"u",z:"b",c:"n",".":".",f:".",p:"p",r:"p"," ":"."};
+window.addEventListener("keydown", e => {
+  if ($("game").classList.contains("hide") || e.metaKey || e.ctrlKey) return;
+  const a = KEYMAP[e.key]; if (a) { e.preventDefault(); act(a); }
+});
+
+(async () => {
+  try {
+    py = await loadPyodide();
+    const files = await (await fetch("deepdelve.json")).json();
+    py.FS.mkdirTree("/home/pyodide/deepdelve");
+    for (const [name, src] of Object.entries(files)) py.FS.writeFile("/home/pyodide/deepdelve/" + name, src);
+    py.runPython("import sys; sys.path.insert(0, '/home/pyodide')");
+    $("loading").classList.add("hide");
+    showMenu();
+  } catch (err) {
+    $("loadmsg").textContent = "Couldn't load the game (" + err + "). Check your connection and reload.";
+  }
+})();
+</script>
+</body>
+</html>

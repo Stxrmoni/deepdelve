@@ -35,6 +35,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Bundle the browser version
+        run: python tools/build_web.py
+
       - name: Verify new runs and build the boards
         id: verify
         continue-on-error: true # server off? keep the last published boards
