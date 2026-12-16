@@ -24,6 +24,11 @@ h1{font:400 40px/1 "Pirata One",serif;color:var(--torch);margin:14px 0 4px;text-
 .k{color:#ffd34d;font-weight:700}.p{color:#6fdc7a;font-weight:700}.i{color:#5fd4ff;font-weight:700}
 .M{color:#ff6b6b;font-weight:700}.A{color:#5fd4ff;font-weight:700}.g{color:#6fdc7a;font-weight:700}.r{color:#ff5c5c;font-weight:700}
 .w,.d{color:#4d4856}
+.P2{color:#ffd34d;font-weight:700}.c{color:#e8e2d6;font-weight:700}
+.line{flex-basis:100%;white-space:nowrap}
+.turn{font:700 14px/1.4 "JetBrains Mono",monospace;padding:4px 4px 0;text-align:center}
+.turn small{display:block;font-weight:400;font-size:12px}
+.t0{color:#5fd4ff}.t1{color:#ffd34d}
 #log{font:13px/1.4 "JetBrains Mono",monospace;color:var(--muted);min-height:4.2em;padding:6px 4px}
 #log div:last-child{color:var(--ink)}
 .pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;width:min(62vw,220px)}
@@ -51,6 +56,8 @@ small{color:var(--muted)}
   <button class="big" id="solo">New run</button>
   <button id="daily">Today's daily dungeon</button>
   <button id="hard">Hardcore: start at 500m, much deadlier</button>
+  <button id="coop">Co-op (2 players, one phone)</button>
+  <button id="chained">Chained co-op</button>
   <small id="best"></small>
   <small>On iPhone: tap Share, then <b>Add to Home Screen</b> to play it like an app.
   The terminal version is on <a href="https://github.com/Stxrmoni/deepdelve">GitHub</a>; the
@@ -62,9 +69,10 @@ small{color:var(--muted)}
   <div id="map"></div>
   <div id="log"></div>
   <div id="dead" class="card hide">
-    <h2>You died</h2><div id="deadmsg"></div>
+    <h2 id="deadh">You died</h2><div id="deadmsg"></div>
     <div style="display:flex;gap:8px;margin-top:12px"><button class="big" id="again" style="flex:1">Descend again</button><button id="tomenu" style="flex:1">Menu</button></div>
   </div>
+  <div class="turn hide" id="turn"></div>
   <div class="controls" id="controls">
     <div class="pad" id="pad">
       <button data-a="y">&#8598;</button><button data-a="k">&#8593;</button><button data-a="u">&#8599;</button>
@@ -88,13 +96,16 @@ function cols() {
   const w = Math.min(window.innerWidth, 560) - 28;
   return Math.max(15, Math.min(61, Math.floor(w / 10.2)));
 }
-const CLS = {"@":"A","M":"M","k":"k","!":"p","/":"i","&":"i",">":"g","X":"r","w":"w",",":"d"};
+const CLS = {"@":"A","M":"M","k":"k","!":"p","/":"i","|":"i","*":"i","&":"P2",":":"c","x":"r",">":"g","X":"r","w":"w",",":"d"};
 function esc(s){return s.replace(/&/g,"&amp;").replace(/</g,"&lt;")}
 
 function render() {
   const v = JSON.parse(py.runPython(`import deepdelve.webapi as w; w.view(${cols()}, ${ROWS})`));
-  const h = v.hud;
-  $("hud").innerHTML =
+  lastCo = v.coop || null;
+  const h = v.hud, co = v.coop || null;
+  const dead = !!h.dead || (!!co && co.turn === null);
+  if (co) $("hud").innerHTML = coopHud(h, co);
+  else $("hud").innerHTML =
     `<span>DEPTH ${esc(h.depth)}${h.daily ? " DAILY" : ""}</span>` +
     `<span class="${h.hp <= h.max_hp * 0.3 ? "low" : "hp"}">HP ${h.hp}/${h.max_hp}</span>` +
     `<span class="keys">KEYS ${h.keys}/${h.need}</span>` +
@@ -104,7 +115,7 @@ function render() {
     let row = "", run = "", cur = null;
     const g = v.glyphs[y], c = v.cls[y];
     for (let x = 0; x < g.length; x++) {
-      const k = CLS[c[x]] || "";
+      const k = (c[x] === "&" && !co ? "i" : CLS[c[x]]) || "";
       if (k !== cur) { if (run) row += cur ? `<span class="${cur}">${run}</span>` : run; run = ""; cur = k; }
       run += esc(g[x]);
     }
@@ -113,29 +124,63 @@ function render() {
   }
   $("map").innerHTML = out;
   $("log").innerHTML = v.messages.map(m => `<div>${esc(m)}</div>`).join("");
-  $("potion").textContent = `Potion (${h.potions})`;
-  if (h.dead) {
-    $("deadmsg").textContent = `Killed by a ${h.killed_by} at ${h.depth}. Kills: ${h.kills}, turns: ${h.turns}. Seed ${h.seed}.`;
+  if (co) {
+    const sh = co.shared, pl = co.turn === null ? null : co.players[co.turn];
+    $("potion").textContent = `Potion (${sh ? sh.potions : pl ? pl.potions : 0})`;
+    renderTurn(co);
+  } else { $("potion").textContent = `Potion (${h.potions})`; $("turn").classList.add("hide"); }
+  if (dead) {
+    $("turn").classList.add("hide");
+    if (co) {
+      $("deadh").textContent = co.chain ? "THE CHAIN BROKE / BOTH FALLEN" : "BOTH FALLEN";
+      $("deadmsg").textContent = `Reached ${h.depth}. Kills: ${h.kills}, rounds: ${h.turns}. Seed ${h.seed}.`;
+    } else {
+      $("deadh").textContent = "You died";
+      $("deadmsg").textContent = `Killed by a ${h.killed_by} at ${h.depth}. Kills: ${h.kills}, turns: ${h.turns}. Seed ${h.seed}.`;
+    }
     $("dead").classList.remove("hide"); $("controls").classList.add("hide");
     const key = "dd-best-" + mode, prev = +localStorage.getItem(key) || 0;
     if (h.level > prev) localStorage.setItem(key, h.level);
   }
 }
 
+function coopHud(h, co) {
+  let o = `<span>DEPTH ${esc(h.depth)}</span><span class="keys">KEYS ${h.keys}/${h.need}</span><span>ROUNDS ${h.turns}</span>`;
+  if (co.shared) {
+    const s = co.shared, c = co.chain || {dist: 0, max: 1};
+    const bad = c.dist >= c.max - 1 || s.hp <= s.max_hp * 0.3;
+    o += `<span class="line ${bad ? "low" : "hp"}">SHARED HP ${s.hp}/${s.max_hp} POTIONS ${s.potions} CHAIN ${c.dist}/${c.max}</span>`;
+  } else co.players.forEach((p, i) => {
+    o += p.dead ? `<span class="line low">${esc(p.glyph)} FALLEN</span>`
+      : `<span class="line ${p.hp <= p.max_hp * 0.3 ? "low" : "hp"}">${esc(p.glyph)} HP ${p.hp}/${p.max_hp} ATK ${p.attack}-${p.attack+2} POTIONS ${p.potions}</span>`;
+  });
+  return o;
+}
+function renderTurn(co) {
+  const t = $("turn");
+  if (co.turn === null) { t.classList.add("hide"); return; }
+  const p = co.players[co.turn];
+  const rd = co.players.map((q, i) => co.picked[i] ? `${esc(q.glyph)} Player ${i + 1} [ready]` : "").filter(Boolean).join("  ");
+  t.className = "turn t" + co.turn;
+  t.innerHTML = `${esc(p.glyph)} Player ${co.turn + 1} - pick a move` + (rd ? `<small>${rd}</small>` : "");
+}
+let lastCo = null;
 function act(a) {
+  if (lastCo && lastCo.turn === null) return;
   py.runPython(`import deepdelve.webapi as w; w.act(${JSON.stringify(a)})`);
   render();
 }
 function start(kind) {
-  mode = kind;
-  py.runPython(`import deepdelve.webapi as w; w.start(daily=${kind === "daily" ? "True" : "False"}, mode=${JSON.stringify(kind === "hardcore" ? "hardcore" : "solo")})`);
+  mode = kind; lastCo = null;
+  const pm = ["hardcore", "coop", "chained"].includes(kind) ? kind : "solo";
+  py.runPython(`import deepdelve.webapi as w; w.start(daily=${kind === "daily" ? "True" : "False"}, mode=${JSON.stringify(pm)})`);
   $("menu").classList.add("hide"); $("game").classList.remove("hide");
   $("dead").classList.add("hide"); $("controls").classList.remove("hide");
   render();
 }
 function showMenu() {
   $("game").classList.add("hide"); $("menu").classList.remove("hide");
-  const names = {solo: "solo", daily: "daily", hardcore: "hardcore"};
+  const names = {solo: "solo", daily: "daily", hardcore: "hardcore", coop: "co-op", chained: "chained"};
   const got = Object.keys(names).filter(k => localStorage.getItem("dd-best-" + k))
     .map(k => `${names[k]} level ${localStorage.getItem("dd-best-" + k)}`);
   $("best").textContent = got.length ? "Your best depth: " + got.join(", ") : "";
@@ -146,7 +191,9 @@ document.querySelectorAll("[data-a]").forEach(b =>
 $("solo").onclick = () => start("solo");
 $("daily").onclick = () => start("daily");
 $("hard").onclick = () => start("hardcore");
-$("again").onclick = () => start(mode === "hardcore" ? "hardcore" : "solo");
+$("coop").onclick = () => start("coop");
+$("chained").onclick = () => start("chained");
+$("again").onclick = () => start(mode === "daily" ? "solo" : mode);
 $("tomenu").onclick = $("menubtn").onclick = showMenu;
 window.addEventListener("resize", () => { if (py && !$("game").classList.contains("hide")) render(); });
 const KEYMAP = {ArrowUp:"k",ArrowDown:"j",ArrowLeft:"h",ArrowRight:"l",h:"h",j:"j",k:"k",l:"l",y:"y",u:"u",b:"b",n:"n",

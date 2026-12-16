@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-MODULES = ["__init__", "mapgen", "game", "runlog", "hardcore", "webapi"]  # no curses, no network
+MODULES = ["__init__", "mapgen", "game", "runlog", "hardcore", "coop", "chained", "webapi"]  # no curses, no network
 
 
 def build(out: Path) -> int:
