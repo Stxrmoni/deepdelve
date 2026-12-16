@@ -18,7 +18,7 @@ from pathlib import Path
 from . import __version__
 
 # Set to the public server address when the leaderboard goes live.
-DEFAULT_SERVER = ""
+DEFAULT_SERVER = "https://gifts.tailb5c3b9.ts.net:8443"
 
 CONFIG_PATH = Path.home() / ".deepdelve.json"
 MAX_ACTIONS = 200_000
