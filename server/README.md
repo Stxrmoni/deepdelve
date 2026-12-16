@@ -21,6 +21,7 @@ The server only stores runs. It doesn't re-play them, so it needs very little:
 | `pb_migrations/1766102400_chained.js` | Chained co-op. Lets `mode` be `chained` too. |
 | `pb_migrations/1766188800_hardcore.js` | Hardcore mode. Lets `mode` be `hardcore` too. |
 | `pb_migrations/1766275200_achievements.js` | Achievements. Run stats, a `flair` per player, and an `equips` inbox. |
+| `pb_migrations/1766361600_online_coop.js` | Online co-op. `rooms` (seed and mode of a room, listable only with its exact code) and `room_events` (append-only joins, picks, pings and leaves, listable only by room). Rate limits on creating both and on listing events. The verifier deletes rooms older than 6 hours. |
 | `run-local.sh` | Starts a development server on `127.0.0.1:8091`, with its data in `server/pb_data/`. That folder isn't committed. |
 
 Only hashes of keys and recovery codes are kept. The verifier wipes the raw key from each run

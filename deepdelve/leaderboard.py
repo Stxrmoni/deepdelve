@@ -185,7 +185,8 @@ def _partner(game, account: str) -> str:
     return first if second.lower() == account.lower() else second
 
 
-def build_payload(game, name: str, daily_date: str | None, key: str = "") -> dict:
+def build_payload(game, name: str, daily_date: str | None, key: str = "",
+                  partner: str | None = None) -> dict:
     return {
         "name": name,
         "key": key,
@@ -197,12 +198,13 @@ def build_payload(game, name: str, daily_date: str | None, key: str = "") -> dic
         "version": __version__,
         "status": "pending",
         "mode": getattr(game, "mode", "solo"),
-        "partner": _partner(game, name),
+        "partner": _partner(game, name) if partner is None else partner,
     }
 
 
 def submit(game, name: str, daily_date: str | None, url: str | None = None,
-           opener=urllib.request.urlopen, key: str = "") -> tuple[bool, str]:
+           opener=urllib.request.urlopen, key: str = "",
+           partner: str | None = None) -> tuple[bool, str]:
     """Send a finished run. Never raises: returns (ok, message for the player)."""
     url = server_url() if url is None else url
     if not url:
@@ -210,7 +212,7 @@ def submit(game, name: str, daily_date: str | None, url: str | None = None,
     if len(game.actions) > MAX_ACTIONS:
         return False, "This run is too long to submit."
     try:
-        _post(url, "runs", build_payload(game, name, daily_date, key), opener)
+        _post(url, "runs", build_payload(game, name, daily_date, key, partner), opener)
     except urllib.error.HTTPError:
         return False, "The leaderboard refused this run."
     except Exception:  # offline, timeout, bad address: never crash the game

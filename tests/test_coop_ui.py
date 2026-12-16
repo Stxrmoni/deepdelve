@@ -128,10 +128,8 @@ class CoopUITests(unittest.TestCase):
         self.assertIsNone(ui.menu(FakeWin(keys("q"))))
         self.assertIsNone(ui.menu(FakeWin([27])))
 
-    def test_online_option_says_coming_soon_and_returns_to_menu(self):
-        win = FakeWin(keys("6") + keys(" ") + keys("1"))
-        self.assertEqual(ui.menu(win), "solo")
-        self.assertEqual(win.keys, [])
+    def test_online_option_opens_the_online_flow(self):
+        self.assertEqual(ui.menu(FakeWin(keys("6"))), "online")
 
     # ------------------------------------------------------------------ names
 

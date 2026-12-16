@@ -6,7 +6,8 @@ import stat
 import subprocess
 import tempfile
 import unittest
-from datetime import date
+import urllib.error
+from datetime import date, datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -519,6 +520,89 @@ class AccountVerifyTests(unittest.TestCase):
                       "new_key_hash": lb.key_hash("3" * 64)}])
         apply_recoveries(pb, players_dict())
         self.assertEqual(pb.patches[-1][2]["status"], "rejected")
+
+
+class PurgePB:
+    """Stateful fake: rooms and room_events with a created time; deletes really remove."""
+    def __init__(self, missing=(), fail_delete=False, rooms=(), events=()):
+        self.missing, self.fail_delete = missing, fail_delete
+        self.data = {"rooms": [dict(r) for r in rooms], "room_events": [dict(e) for e in events]}
+        self.reads, self.calls = [], []
+
+    def records(self, filter_, fields="", collection="runs"):
+        self.reads.append((collection, filter_))
+        if collection in self.missing:
+            raise urllib.error.HTTPError("u", 404, "not found", {}, None)
+        items = self.data[collection]
+        if filter_:
+            cutoff = filter_.split('"')[1]
+            items = [r for r in items if r["created"] < cutoff]
+        return [dict(r) for r in items]
+
+    def call(self, method, path, body=None):
+        self.calls.append((method, path))
+        if self.fail_delete:
+            raise OSError("down")
+        _, _, _, collection, _, rid = path.split("/")
+        self.data[collection] = [r for r in self.data[collection] if r["id"] != rid]
+        return {}
+
+
+OLD, NEW = "2026-12-16 05:00:00.000Z", "2026-12-16 11:00:00.000Z"
+
+
+class PurgeRoomsTests(unittest.TestCase):
+    NOW = datetime(2026, 12, 16, 12, 0, 0, tzinfo=timezone.utc)
+
+    def test_deletes_old_events_then_idle_old_rooms(self):
+        pb = PurgePB(rooms=[{"id": "r1", "code": "AAAA2", "created": OLD}],
+                     events=[{"id": "e1", "room": "AAAA2", "created": OLD}])
+        verify_runs.purge_old_rooms(pb, now=self.NOW)
+        self.assertEqual(pb.calls, [("DELETE", "/api/collections/room_events/records/e1"),
+                                    ("DELETE", "/api/collections/rooms/records/r1")])
+        self.assertEqual(pb.reads[0], ("room_events", 'created < "2026-12-16 06:00:00.000Z"'))
+
+    def test_old_room_with_recent_events_survives(self):
+        pb = PurgePB(rooms=[{"id": "r1", "code": "AAAA2", "created": OLD}],
+                     events=[{"id": "e1", "room": "AAAA2", "created": OLD},
+                             {"id": "e2", "room": "AAAA2", "created": NEW}])
+        verify_runs.purge_old_rooms(pb, now=self.NOW)
+        self.assertEqual([r["id"] for r in pb.data["rooms"]], ["r1"])
+        self.assertEqual([e["id"] for e in pb.data["room_events"]], ["e2"])  # old event still goes
+
+    def test_old_room_without_events_is_deleted_and_new_room_kept(self):
+        pb = PurgePB(rooms=[{"id": "r1", "code": "AAAA2", "created": OLD},
+                            {"id": "r2", "code": "BBBB3", "created": OLD},
+                            {"id": "r3", "code": "CCCC4", "created": NEW}],
+                     events=[{"id": "e1", "room": "BBBB3", "created": NEW}])
+        verify_runs.purge_old_rooms(pb, now=self.NOW)
+        self.assertEqual([r["id"] for r in pb.data["rooms"]], ["r2", "r3"])
+
+    def test_old_server_without_the_collections_is_harmless(self):
+        pb = PurgePB(missing=("rooms", "room_events"))
+        verify_runs.purge_old_rooms(pb, now=self.NOW)
+        self.assertEqual(pb.calls, [])
+
+    def test_failures_never_raise(self):
+        verify_runs.purge_old_rooms(PurgePB(fail_delete=True), now=self.NOW)
+
+        class Broken:
+            def records(self, *a, **k):
+                raise RuntimeError("boom")
+        verify_runs.purge_old_rooms(Broken(), now=self.NOW)
+
+    def test_main_still_publishes_when_purge_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "lb.json"
+            with mock.patch.object(verify_runs, "PocketBase") as PB, \
+                    mock.patch.object(verify_runs, "process", return_value=0), \
+                    mock.patch.object(verify_runs, "apply_equips"), \
+                    mock.patch.object(verify_runs, "load_players", return_value={}), \
+                    mock.patch.object(verify_runs, "purge_old_rooms", side_effect=RuntimeError("x")):
+                PB.return_value.records.return_value = []
+                env = {"PB_URL": "http://x", "PB_ADMIN_EMAIL": "a", "PB_ADMIN_PASSWORD": "b"}
+                self.assertEqual(verify_runs.main(["--out", str(out)], env=env), 0)
+            self.assertTrue(out.exists())
 
 
 if __name__ == "__main__":

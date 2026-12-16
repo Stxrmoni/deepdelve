@@ -139,12 +139,21 @@ def draw(win, g: Game) -> None:
     win.refresh()
 
 
-def show_text(win, lines: list[str]) -> None:
+def show_text(win, lines: list[str], room=None) -> None:
+    """Show a screen until a key. With an online `room`, keep pinging the partner meanwhile."""
     win.erase()
     for i, line in enumerate(lines):
         put(win, 1 + i, 2, line, curses.A_BOLD if i == 0 else 0)
     win.refresh()
-    win.getch()
+    if room is None:
+        win.getch()
+        return
+    win.timeout(1000)
+    try:
+        while win.getch() == -1:
+            room.ping()
+    finally:
+        win.timeout(-1)
 
 
 ENTER_KEYS = (10, 13, curses.KEY_ENTER)
@@ -290,8 +299,10 @@ def get_account(win, claim, recover, name: str = "") -> tuple[str, str] | None:
 
 
 def death_screen(win, g: Game, submit=leaderboard.submit, claim=leaderboard.claim_name,
-                 recover=leaderboard.recover_name) -> bool:
-    """Returns True to play again."""
+                 recover=leaderboard.recover_name, again: bool = True,
+                 partner: str | None = None) -> bool:
+    """Returns True to play again (never, when `again` is False: online runs end here).
+    `partner` names the other player when the caller knows (online); else it is guessed."""
     coop = g.mode in ("coop", "chained")
     lines = [
         "BOTH FALLEN" if coop else "YOU DIED",
@@ -302,7 +313,7 @@ def death_screen(win, g: Game, submit=leaderboard.submit, claim=leaderboard.clai
         f"Kills: {g.kills}    {'Rounds' if coop else 'Turns'}: {g.turns}    Seed: {g.seed}"
         + ("    DAILY " + g.daily_date if g.daily_date else ""),
         "",
-        "[r] descend again    [q] quit    [a] achievements",
+        ("[r] descend again    " if again else "") + "[q] quit    [a] achievements",
     ]
     won = [a.name for a in achievements.earned(achievements.stats_of(g))]
     if won:
@@ -315,7 +326,7 @@ def death_screen(win, g: Game, submit=leaderboard.submit, claim=leaderboard.clai
             put(win, 2 + i, 4, line, curses.color_pair(C_DANGER) | curses.A_BOLD if i == 0 else 0)
         win.refresh()
         k = win.getch()
-        if k in (ord("r"), ord("R")):
+        if k in (ord("r"), ord("R")) and again:
             return True
         if k in (ord("q"), ord("Q"), 27):
             return False
@@ -338,7 +349,8 @@ def death_screen(win, g: Game, submit=leaderboard.submit, claim=leaderboard.clai
             win.erase()
             put(win, 2, 4, submit_line)
             win.refresh()
-            submitted, submit_line = submit(g, name, g.daily_date, key=key)
+            extra = {} if partner is None else {"partner": partner}
+            submitted, submit_line = submit(g, name, g.daily_date, key=key, **extra)
             if not submitted:
                 submit_line += "  [s] try again"
 
@@ -599,13 +611,225 @@ def ask_coop_names(win) -> tuple[str, str] | None:
     return first, second
 
 
+# ---------------------------------------------------------------- online co-op
+
+# One keyboard layout for whoever you are: your own character is the only one you move.
+ONLINE_KEYS = {
+    curses.KEY_UP: "k", ord("k"): "k", ord("w"): "k",
+    curses.KEY_DOWN: "j", ord("j"): "j", ord("s"): "j",
+    curses.KEY_LEFT: "h", ord("h"): "h", ord("a"): "h",
+    curses.KEY_RIGHT: "l", ord("l"): "l", ord("d"): "l",
+    ord("y"): "y", ord("u"): "u", ord("b"): "b", ord("n"): "n",
+    ord("."): ".", ord(" "): ".", ord("p"): "p",
+}
+ONLINE_HINT = "arrows/hjkl move  yubn diagonals  . wait  p potion  ? help  Esc leave"
+
+
+def _online():
+    from . import online  # lazy: the menu and its tests work without the network module
+    return online
+
+
+class _Leave(Exception):
+    """You pressed Esc: leave the room quietly."""
+
+
+def draw_online(win, g: CoopGame, chosen: dict, status: str = "") -> None:
+    draw_coop(win, g, chosen)
+    h, w = win.getmaxyx()
+    if h >= MIN_H and w >= MIN_W:
+        put(win, h - 4, 1, status or ONLINE_HINT, curses.A_BOLD if status else curses.A_DIM)
+        win.refresh()
+
+
+def _poll_esc(win) -> bool:
+    """True if Esc is waiting, without blocking."""
+    win.nodelay(True)
+    try:
+        return win.getch() == 27
+    finally:
+        win.nodelay(False)
+
+
+def online_pick(win, g: CoopGame, room, chosen: dict) -> str:
+    """Choose my own action. A refused action is explained and re-asked, never returned."""
+    me = room.slot
+    try:
+        while True:
+            draw_online(win, g, chosen)
+            room.ping()  # every pass (the room throttles it), so refused keys can't starve it
+            win.timeout(1000)  # so the partner keeps seeing us while we think
+            k = win.getch()
+            if k == -1:
+                room.check()  # a partner who left (or went silent) ends the run, even mid-think
+                continue
+            if k == 27:
+                raise _Leave
+            if k == ord("?"):
+                win.timeout(-1)
+                show_text(win, CHAINED_HELP if g.mode == "chained" else COOP_HELP, room)
+                continue
+            c = ONLINE_KEYS.get(k)
+            if c is None:
+                continue
+            why = g.refusal_after(me, c, chosen)
+            if why:
+                g.log(why)
+                continue
+            return c
+    finally:
+        win.timeout(-1)
+
+
+def play_online(win, room, online=None) -> None:
+    """Play one online run to its end. Always returns to the menu afterwards."""
+    online = online or _online()
+    g = (ChainedGame if room.mode == "chained" else CoopGame)(
+        room.seed, daily_date=room.daily_date, names=tuple(room.names))
+    cancelled = []
+
+    def wait(rnd, chosen):
+        partner = g.players[1 - room.slot].name
+
+        def tick():
+            draw_online(win, g, chosen, f"waiting for {partner}...  (Esc leaves)")
+            if _poll_esc(win):
+                cancelled.append(1)
+                return False
+            return True
+        return room.wait_pick(rnd, tick)
+
+    try:
+        show_text(win, CHAINED_HELP if g.mode == "chained" else COOP_HELP, room)
+        rnd = 0
+        while True:
+            room.check()  # even when the partner is dead and we never read their picks
+            need = [i for i, p in enumerate(g.players) if not p.dead]
+            chosen: dict[int, str] = {}
+            for i in (0, 1):
+                if i not in need:
+                    continue
+                if i == room.slot:
+                    chosen[i] = online_pick(win, g, room, chosen)
+                    room.send_pick(rnd, chosen[i])
+                else:
+                    chosen[i] = wait(rnd, chosen)
+            g.play_round(lambda i: chosen[i])
+            rnd += 1
+            if g.dead:
+                draw_coop(win, g, {})
+                death_screen(win, g, again=False, partner=room.names[1 - room.slot])
+                return
+    except _Leave:
+        return
+    except online.PartnerLeft as e:
+        if not cancelled:
+            message(win, ["RUN ENDED", str(e)])
+    finally:
+        room.leave()
+
+
+def _online_name(win) -> str | None:
+    saved = leaderboard.load_config().get("name", "")
+    if leaderboard.valid_name(saved):
+        return saved
+    return ask_name(win, "", "Your name in the room. Enter to accept, Esc to cancel.")
+
+
+def _pick_key(win, title: str, options: list[tuple[str, str]]) -> str | None:
+    """Show [key] label lines; return the key pressed, or None on Esc."""
+    while True:
+        win.erase()
+        put(win, 2, 4, title, curses.A_BOLD)
+        for i, (key, label) in enumerate(options):
+            put(win, 4 + i, 4, f"[{key}] {label}")
+        put(win, 5 + len(options), 4, "[Esc] back")
+        win.refresh()
+        k = win.getch()
+        if k == 27:
+            return None
+        for key, _ in options:
+            if 0 <= k < 256 and chr(k).lower() == key:
+                return key
+
+
+def _host(win, name: str, online) -> None:
+    mode = _pick_key(win, "ONLINE CO-OP: HOST", [("c", "Co-op (separate lives)"),
+                                                   ("n", "Chained co-op (tied together, one life)")])
+    if mode is None:
+        return
+    try:
+        win.erase()
+        put(win, 2, 4, "Opening a room...")
+        win.refresh()
+        room = online.create_room(name, "coop" if mode == "c" else "chained")
+    except online.RoomError as e:
+        message(win, ["CAN'T OPEN A ROOM", str(e)])
+        return
+
+    def tick():
+        win.erase()
+        put(win, 2, 4, "ONLINE CO-OP: HOST", curses.A_BOLD)
+        put(win, 4, 4, f"Room code: {room.code} - tell your partner.")
+        put(win, 6, 4, "Waiting for a player...    (Esc cancels)")
+        win.refresh()
+        return not _poll_esc(win)
+    try:
+        try:
+            room.wait_for_guest(tick)
+        except online.PartnerLeft:
+            return  # Esc, or the room went away before anyone joined
+        except online.RoomError as e:
+            message(win, ["CAN'T START", str(e)])
+            return
+        play_online(win, room, online)
+    finally:
+        room.leave()
+
+
+def _join(win, name: str, online) -> None:
+    code = ""
+    hint = "The 5-letter code your partner sees. Enter to join, Esc to go back."
+    while True:
+        code = text_entry(win, "ONLINE CO-OP: JOIN", code, hint,
+                          set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"), 5,
+                          lambda v: len(v.strip()) == 5, "A room code has 5 letters or numbers.")
+        if code is None:
+            return
+        code = code.strip().upper()
+        win.erase()
+        put(win, 2, 4, "Joining...")
+        win.refresh()
+        try:
+            room = online.join_room(code, name)
+        except online.RoomError as e:
+            message(win, ["CAN'T JOIN", str(e)])
+            continue
+        play_online(win, room, online)
+        return
+
+
+def online_menu(win, online=None) -> None:
+    """Host or join an online room, then play. Returns to the start menu when done."""
+    online = online or _online()
+    name = _online_name(win)
+    if name is None:
+        return
+    choice = _pick_key(win, "ONLINE CO-OP", [("h", "Host a room (you get a code)"),
+                                              ("j", "Join with a code")])
+    if choice == "h":
+        _host(win, name, online)
+    elif choice == "j":
+        _join(win, name, online)
+
+
 MENU = [
     ("1", "Solo"),
     ("2", "Daily dungeon (the same for everyone today)"),
     ("3", "Co-op: one device (two players, one keyboard)"),
     ("4", "Chained co-op: one device (tied together, one life)"),
     ("5", "Hardcore (start at 500m, drop 3 levels a staircase, one life)"),
-    ("6", "Online co-op with a room code (coming soon)"),
+    ("6", "Online co-op: two computers, with a room code"),
 ]
 
 
@@ -633,8 +857,7 @@ def menu(win) -> str | None:
         if k == ord("5"):
             return "hardcore"
         if k == ord("6"):
-            message(win, ["ONLINE CO-OP IS COMING SOON",
-                          "It needs the Deep Delve server. Try one device for now."])
+            return "online"
         if k in (ord("q"), ord("Q"), 27):
             return None
 
@@ -653,6 +876,9 @@ def run(win, seed: int | None, daily: bool = False, coop: bool = False,
             return
         daily, coop, chained = choice == "daily", choice == "coop", choice == "chained"
         hardcore = choice == "hardcore"
+        if choice == "online":
+            online_menu(win)
+            return
     if daily:
         today = runlog.today_utc()
         seed, day = runlog.daily_seed(today), today.isoformat()

@@ -232,3 +232,144 @@ class AccountServerTests(PocketBaseTestCase):
         rules = {r["label"]: r for r in self.rate_limits["rules"]}
         for label in ("players:create", "recoveries:create"):
             self.assertEqual((rules[label]["maxRequests"], rules[label]["duration"]), (5, 60))
+
+
+ROOMS = "/api/collections/rooms/records"
+EVENTS = "/api/collections/room_events/records"
+
+
+def room(code="ABCD2", **changes):
+    r = {"code": code, "seed": 1234, "mode": "coop", "daily_date": "", "host": "Hosty"}
+    r.update(changes)
+    return r
+
+
+def event(room_code="ABCD2", **changes):
+    e = {"room": room_code, "slot": 0, "kind": "ping", "round": 0, "action": "", "name": ""}
+    e.update(changes)
+    return e
+
+
+class RoomServerTests(PocketBaseTestCase):
+    def make_room(self, code):
+        status, data = request("POST", ROOMS, room(code))
+        self.assertEqual(status, 200, data)
+
+    def test_anonymous_can_create_room(self):
+        self.make_room("RMAAA")
+        self.assertEqual(request("POST", ROOMS, room("RMAAB", mode="chained",
+                                                     daily_date="2026-12-16"))[0], 200)
+
+    def test_duplicate_code_refused(self):
+        self.make_room("RMDUQ")
+        self.assertEqual(request("POST", ROOMS, room("RMDUQ"))[0], 400)
+
+    def test_junk_rooms_refused(self):
+        for bad in (room("RMJ01", mode="solo"), room("RMJ02", seed=-1), room("RMJ03", seed="x"),
+                    room("RMJ04", host="two words"), room("RMJ05", host=""),
+                    room("RMJ06", daily_date="tomorrow"), room("abcde"), room("ABCD"),
+                    room("ABCDEF"), room("ABCD0"), room("ABCDI")):
+            self.assertEqual(request("POST", ROOMS, bad)[0], 400, bad)
+
+    def test_cannot_list_rooms_without_code(self):
+        self.make_room("RMLSY")
+        status, data = request("GET", ROOMS)
+        self.assertTrue(status == 403 or data.get("items") == [], (status, data))
+        status, data = request("GET", ROOMS + "?filter=(code~'RM')")
+        self.assertTrue(status == 400 or status == 403 or data.get("items") == [], (status, data))
+        self.assertEqual(request("GET", ROOMS + "?code=")[1].get("items", []), [])
+
+    def test_list_with_code_returns_only_that_room(self):
+        self.make_room("RMJNE")
+        self.make_room("RMTWQ")
+        status, data = request("GET", ROOMS + "?code=RMJNE&filter=(code='RMJNE')")
+        self.assertEqual(status, 200, data)
+        self.assertEqual([r["code"] for r in data["items"]], ["RMJNE"])
+        self.assertEqual(data["items"][0]["seed"], 1234)
+        # asking for a different code in the filter than in the query finds nothing
+        status, data = request("GET", ROOMS + "?code=RMJNE&filter=(code='RMTWQ')")
+        self.assertEqual(data.get("items", []), [])
+        # no wildcard through the code
+        status, data = request("GET", ROOMS + "?code=RM%25")
+        self.assertEqual(data.get("items", []), [])
+
+    def test_cannot_view_update_or_delete_rooms(self):
+        self.make_room("RMVUX")
+        _, data = request("GET", ROOMS + "?code=RMVUX")
+        rid = data["items"][0]["id"]
+        self.assertIn(request("GET", f"{ROOMS}/{rid}")[0], (403, 404))
+        self.assertIn(request("PATCH", f"{ROOMS}/{rid}", {"seed": 5})[0], (403, 404))
+        self.assertIn(request("DELETE", f"{ROOMS}/{rid}")[0], (403, 404))
+
+    def test_valid_events_accepted(self):
+        self.make_room("EVQK2")
+        for e in (event("EVQK2", slot=1, kind="join", name="Guest"),
+                  event("EVQK2", kind="pick", round=3, action="h"),
+                  event("EVQK2", slot=1, kind="pick", round=3, action="."),
+                  event("EVQK2", slot=1, kind="pick", round=4, action="p"),
+                  event("EVQK2", kind="ping"),
+                  event("EVQK2", slot=1, kind="leave")):
+            status, data = request("POST", EVENTS, e)
+            self.assertEqual(status, 200, (e, data))
+
+    def test_junk_events_refused(self):
+        self.make_room("EVBAX")
+        for bad in (event("EVBAX", kind="chat"), event("EVBAX", slot=2), event("EVBAX", slot=-1),
+                    event("EVBAX", kind="pick", action="x"), event("EVBAX", kind="pick", action="hh"),
+                    event("EVBAX", kind="pick", action=""),
+                    event("EVBAX", kind="ping", action="h"),
+                    event("EVBAX", kind="join", slot=1, name=""),
+                    event("EVBAX", kind="join", slot=1, name="two words"),
+                    event("EVBAX", kind="join", slot=1, name="x" * 17),
+                    event("EVBAX", round=-1), event("EVBAX", round=10**9),
+                    event("lower"), event("TOOLONGROOM"), event("NQROM")):
+            self.assertEqual(request("POST", EVENTS, bad)[0], 400, bad)
+
+    def test_second_guest_join_refused(self):
+        self.make_room("EVFUX")
+        self.assertEqual(request("POST", EVENTS, event("EVFUX", slot=1, kind="join", name="A"))[0], 200)
+        self.assertEqual(request("POST", EVENTS, event("EVFUX", slot=1, kind="join", name="B"))[0], 400)
+
+    def test_events_listed_only_by_room(self):
+        self.make_room("EVLA3")
+        self.make_room("EVLB3")
+        request("POST", EVENTS, event("EVLA3", kind="pick", action="j"))
+        request("POST", EVENTS, event("EVLB3", kind="pick", action="k"))
+        status, data = request("GET", EVENTS)
+        self.assertTrue(status == 403 or data.get("items") == [], (status, data))
+        status, data = request("GET", EVENTS + "?room=EVLA3&filter=(room='EVLA3')&sort=created")
+        self.assertEqual(status, 200, data)
+        self.assertEqual([e["action"] for e in data["items"]], ["j"])
+        status, data = request("GET", EVENTS + "?room=EVLA3&filter=(room='EVLB3')")
+        self.assertEqual(data.get("items", []), [])
+
+    def test_events_cannot_be_changed_or_deleted(self):
+        self.make_room("EVUPX")
+        _, e = request("POST", EVENTS, event("EVUPX", kind="pick", action="j"))
+        self.assertIn(request("PATCH", f"{EVENTS}/{e['id']}", {"action": "k"})[0], (403, 404))
+        self.assertIn(request("DELETE", f"{EVENTS}/{e['id']}")[0], (403, 404))
+        self.assertIn(request("GET", f"{EVENTS}/{e['id']}")[0], (403, 404))
+
+    def test_room_rate_limits(self):
+        rules = {r["label"]: r for r in self.rate_limits["rules"]}
+        for label in ("rooms:create", "room_events:create", "room_events:list"):
+            self.assertIn(label, rules)
+        self.assertGreaterEqual(rules["room_events:list"]["maxRequests"] / rules["room_events:list"]["duration"] * 60, 600)
+        self.assertEqual(rules["room_events:list"]["duration"], 60)
+        # listing rooms is how a room code is tested: keep guessing slow
+        self.assertEqual((rules["rooms:list"]["maxRequests"], rules["rooms:list"]["duration"]), (30, 60))
+        self.assertEqual((rules["rooms:create"]["maxRequests"], rules["rooms:create"]["duration"]), (10, 60))
+
+    def test_list_events_the_way_the_client_does(self):
+        self.make_room("EVCLX")
+        for e in (event("EVCLX", slot=1, kind="join", name="Guest"),
+                  event("EVCLX", kind="pick", round=0, action="h"),
+                  event("EVCLX", slot=1, kind="pick", round=0, action="j")):
+            self.assertEqual(request("POST", EVENTS, e)[0], 200)
+        flt = quote("room='EVCLX' && slot=1 && kind='pick' && created>='2000-01-01 00:00:00.000Z'")
+        status, data = request("GET", f"{EVENTS}?room=EVCLX&filter={flt}&sort=created&perPage=200")
+        self.assertEqual(status, 200, data)
+        self.assertEqual([e["action"] for e in data["items"]], ["j"])
+        status, data = request("GET", f"{EVENTS}?room=EVCLX&sort=created&perPage=200&filter="
+                               + quote("room='EVCLX'"))
+        self.assertEqual([e["kind"] for e in data["items"]], ["join", "pick", "pick"])

@@ -25,7 +25,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -354,6 +354,39 @@ def apply_equips(pb, verified: list[dict], pending: list[dict] | None = None) ->
         print(f"equip {rec['id']} for {rec.get('name')!r}: {'applied' if ok else 'rejected'}")
 
 
+ROOM_MAX_AGE = timedelta(hours=6)
+
+
+def purge_old_rooms(pb, now: datetime | None = None) -> None:
+    """Delete room events older than 6 hours, then rooms older than 6 hours with no events left.
+
+    A room that still has recent events is in use and survives, however old it is.
+    Never raises: this is housekeeping and must not stop verification or publishing.
+    A server without the collections yet (404) is simply skipped.
+    """
+    cutoff = ((now or datetime.now(timezone.utc)) - ROOM_MAX_AGE).strftime("%Y-%m-%d %H:%M:%S.000Z")
+    stage = "room_events"
+    try:
+        old = pb.records(f'created < "{cutoff}"', fields="id", collection="room_events")
+        for rec in old:
+            pb.call("DELETE", f"/api/collections/room_events/records/{rec['id']}")
+        if old:
+            print(f"purged {len(old)} old room_events")
+        stage = "rooms"
+        busy = {e.get("room") for e in pb.records("", fields="room", collection="room_events")}
+        stale = [r for r in pb.records(f'created < "{cutoff}"', fields="id,code", collection="rooms")
+                 if r.get("code") not in busy]
+        for rec in stale:
+            pb.call("DELETE", f"/api/collections/rooms/records/{rec['id']}")
+        if stale:
+            print(f"purged {len(stale)} old rooms")
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            print(f"purge of {stage} failed: {e}", file=sys.stderr)
+    except Exception as e:  # noqa: BLE001
+        print(f"purge of {stage} failed: {e!r}"[:300], file=sys.stderr)
+
+
 def main(argv: list[str] | None = None, env: dict | None = None) -> int:
     env = os.environ if env is None else env
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -381,6 +414,10 @@ def main(argv: list[str] | None = None, env: dict | None = None) -> int:
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(build_boards(verified, today, flairs=flairs), indent=1))
     print(f"checked {checked} new runs; {len(verified)} verified in total -> {args.out}")
+    try:
+        purge_old_rooms(pb)
+    except Exception as e:  # noqa: BLE001 - never fail the run over housekeeping
+        print(f"room purge failed: {e!r}"[:300], file=sys.stderr)
     return 0
 
 
