@@ -18,6 +18,7 @@ The server only stores runs. It doesn't re-play them, so it needs very little:
 | `pb_migrations/1765843200_runs.js` | Creates the `runs` collection and its rules, and turns on a rate limit of 10 new runs per minute per address. |
 | `pb_migrations/1765929600_accounts.js` | Accounts. `players` holds claimed names (unique regardless of case) with hashes of each owner's key and recovery code. `recoveries` is an inbox for moving a name to a new computer. Also adds `key` to `runs`. Rate limit of 5 per minute per address on each. |
 | `pb_migrations/1766016000_coop.js` | Co-op. Adds `mode` (solo or co-op) and `partner` to `runs`. Older games send neither, which counts as solo. |
+| `pb_migrations/1766102400_chained.js` | Chained co-op. Lets `mode` be `chained` too. |
 | `run-local.sh` | Starts a development server on `127.0.0.1:8091`, with its data in `server/pb_data/`. That folder isn't committed. |
 
 Only hashes of keys and recovery codes are kept. The verifier wipes the raw key from each run

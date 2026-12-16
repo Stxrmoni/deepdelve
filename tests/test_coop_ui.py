@@ -122,13 +122,13 @@ class CoopUITests(unittest.TestCase):
     # ------------------------------------------------------------------- menu
 
     def test_menu_choices(self):
-        for key, expected in [("1", "solo"), ("2", "daily"), ("3", "coop")]:
+        for key, expected in [("1", "solo"), ("2", "daily"), ("3", "coop"), ("4", "chained")]:
             self.assertEqual(ui.menu(FakeWin(keys(key))), expected)
         self.assertIsNone(ui.menu(FakeWin(keys("q"))))
         self.assertIsNone(ui.menu(FakeWin([27])))
 
     def test_online_option_says_coming_soon_and_returns_to_menu(self):
-        win = FakeWin(keys("4") + keys(" ") + keys("1"))
+        win = FakeWin(keys("5") + keys(" ") + keys("1"))
         self.assertEqual(ui.menu(win), "solo")
         self.assertEqual(win.keys, [])
 
@@ -151,6 +151,56 @@ class CoopUITests(unittest.TestCase):
 
     def test_escape_cancels_names(self):
         self.assertIsNone(ui.ask_coop_names(FakeWin([27])))
+
+    # ---------------------------------------------------------------- chained
+
+    def test_chained_draw_shows_one_pool_and_the_chain(self):
+        from deepdelve.chained import ChainedGame
+        g = ChainedGame(1, names=("Star", "Bob"))
+        win = FakeWin([])
+        ui.draw_coop(win, g, {})
+        screen = win.screen()
+        for text in ("CHAINED", "Star", "Bob", "HP 30/30", "CHAIN 1/5", "POTIONS 0"):
+            self.assertIn(text, screen)
+
+    def test_chain_link_tiles_are_drawn_between_the_players(self):
+        from deepdelve.chained import ChainedGame
+        g = ChainedGame(3)
+        y = g.level.start[1]
+        x0 = g.level.start[0]
+        for x in range(x0 - 2, x0 + 8):
+            g.level.tiles[y][x] = "."
+        a, b = g.players
+        a.x, a.y, b.x, b.y = x0, y, x0 + 4, y
+        g.monsters, g.items = [], {}
+        g.explored = {(x, y) for x in range(x0 - 2, x0 + 8)}
+        g.visible = set(g.explored)
+        cells = {}
+
+        class Painter(FakeWin):
+            def addstr(self, yy, xx, text, attr=0):
+                for k, ch in enumerate(text):
+                    cells[(yy, xx + k)] = ch
+
+        ui.draw_coop(Painter([]), g, {})
+        row = [pos for pos, ch in cells.items() if ch == "@" and pos[0] >= 3][0][0]
+        self.assertEqual(sorted(ch for pos, ch in cells.items() if pos[0] == row and ch == ":"),
+                         [":", ":", ":"])
+
+    def test_chained_death_screen_names_the_cause(self):
+        from deepdelve.chained import ChainedGame
+        g = ChainedGame(1, names=("Star", "Bob"))
+        g.over, g.killed_by = True, "chain"
+        win = FakeWin(keys("q"))
+        self.assertFalse(ui.death_screen(win, g, submit=lambda *a, **k: (True, ""),
+                                         claim=None, recover=None))
+        self.assertIn("Star and Bob", win.screen())
+        self.assertIn("chain", win.screen())
+
+    def test_next_chained_game_stays_chained(self):
+        from deepdelve.chained import ChainedGame
+        nxt = ui.next_coop(ChainedGame(77, daily_date="2026-12-16", names=("A", "B")))
+        self.assertIsInstance(nxt, ChainedGame)
 
     # ---------------------------------------------------------------- restart
 

@@ -6,6 +6,7 @@ import curses
 import random
 
 from . import leaderboard, runlog
+from .chained import CHAIN_MAX, ChainedGame
 from .coop import CoopGame
 from .game import KEYS_NEEDED, Game, depth_label
 from .mapgen import STAIRS, WALL
@@ -290,7 +291,7 @@ def get_account(win, claim, recover, name: str = "") -> tuple[str, str] | None:
 def death_screen(win, g: Game, submit=leaderboard.submit, claim=leaderboard.claim_name,
                  recover=leaderboard.recover_name) -> bool:
     """Returns True to play again."""
-    coop = g.mode == "coop"
+    coop = g.mode in ("coop", "chained")
     lines = [
         "BOTH FALLEN" if coop else "YOU DIED",
         "",
@@ -374,6 +375,19 @@ COOP_HELP = [
     "Press any key to continue.",
 ]
 
+CHAINED_HELP = [
+    "CHAINED CO-OP: HOW TO PLAY",
+    "",
+    "Same as co-op, but you are tied together and share one life.",
+    "  Both of you share one health bar and one stock of potions.",
+    "  The chain follows the floor. 3 steps apart is fine. At 4 it strains",
+    "  (-1 HP a round), at 5 it is stretched (-2 HP a round), and you can't",
+    "  go further. You can always walk back together.",
+    "  No reviving: when the shared health is gone, the run is over.",
+    "  Use the stairs only when you are both next to them.",
+    "",
+] + COOP_HELP[8:]
+
 COOP_ITEM_GLYPHS = {**ITEM_GLYPHS,
                     "whetstone": ("|", ITEM_GLYPHS["whetstone"][1]),
                     "charm": ("*", ITEM_GLYPHS["charm"][1])}
@@ -396,10 +410,19 @@ def draw_coop(win, g: CoopGame, chosen: dict) -> None:
         win.refresh()
         return
     put(win, 0, 1, f"DEPTH: {depth_label(g.depth)}" + (" DAILY" if g.daily_date else "")
-        + "   CO-OP", curses.A_BOLD)
+        + ("   CHAINED CO-OP" if g.mode == "chained" else "   CO-OP"), curses.A_BOLD)
     put(win, 0, 48, f"KEYS: {g.keys}/{KEYS_NEEDED}", curses.color_pair(C_KEY) | curses.A_BOLD)
     colours = (C_PLAYER, C_KEY)
-    for i, p in enumerate(g.players):
+    if g.mode == "chained":
+        d = g.chain_distance()
+        pool = f"SHARED HP {g.hp}/{g.max_hp}  POTIONS {g.potions}  CHAIN {d}/{CHAIN_MAX}"
+        put(win, 1, 1, pool + ("  TAUT!" if d >= CHAIN_MAX - 1 else ""),
+            curses.color_pair(C_DANGER if d >= CHAIN_MAX - 1 or g.hp / g.max_hp <= 0.3
+                              else C_PLAYER) | curses.A_BOLD)
+        put(win, 2, 1, "   ".join(
+            f"{p.glyph} {p.name} ATK {p.attack}-{p.attack + 2}" + (" [ready]" if i in chosen else "")
+            for i, p in enumerate(g.players)), curses.A_BOLD)
+    for i, p in enumerate(g.players if g.mode != "chained" else []):
         status = "FALLEN" if p.dead else f"HP {p.hp}/{p.max_hp}  ATK {p.attack}-{p.attack + 2}" \
             f"  POTIONS {p.potions}"
         ready = "  [ready]" if i in chosen else ""
@@ -434,6 +457,10 @@ def draw_coop(win, g: CoopGame, chosen: dict) -> None:
             if lit and pos in g.items:
                 glyph, attr = COOP_ITEM_GLYPHS[g.items[pos]]
                 put(win, top + sy, sx, glyph, attr())
+    if g.mode == "chained":
+        for x, y in g.chain_path():
+            if (x, y) in g.explored and 0 <= x - ox < view_w and 0 <= y - oy < view_h:
+                put(win, top + y - oy, x - ox, ":", curses.A_BOLD)
     # Fallen first, then monsters, then the living: nothing alive is ever hidden by a body.
     for i, p in enumerate(g.players):
         if p.dead:
@@ -478,7 +505,7 @@ def choose_round(win, g: CoopGame) -> dict | None:
 
 def play_coop(win, g: CoopGame) -> bool:
     """Play one co-op run. Returns True if the players want another."""
-    show_text(win, COOP_HELP)
+    show_text(win, CHAINED_HELP if g.mode == "chained" else COOP_HELP)
     while True:
         chosen = choose_round(win, g)
         if chosen is None:
@@ -492,8 +519,8 @@ def play_coop(win, g: CoopGame) -> bool:
 def next_coop(g: CoopGame) -> CoopGame:
     names = tuple(p.name for p in g.players)
     if g.daily_date:
-        return CoopGame(g.seed, daily_date=g.daily_date, names=names)
-    return CoopGame(random.randrange(2**32), names=names)
+        return type(g)(g.seed, daily_date=g.daily_date, names=names)
+    return type(g)(random.randrange(2**32), names=names)
 
 
 def ask_coop_names(win) -> tuple[str, str] | None:
@@ -519,7 +546,8 @@ MENU = [
     ("1", "Solo"),
     ("2", "Daily dungeon (the same for everyone today)"),
     ("3", "Co-op: one device (two players, one keyboard)"),
-    ("4", "Co-op: online with a room code (coming soon)"),
+    ("4", "Chained co-op: one device (tied together, one life)"),
+    ("5", "Online co-op with a room code (coming soon)"),
 ]
 
 
@@ -540,34 +568,37 @@ def menu(win) -> str | None:
         if k == ord("3"):
             return "coop"
         if k == ord("4"):
+            return "chained"
+        if k == ord("5"):
             message(win, ["ONLINE CO-OP IS COMING SOON",
                           "It needs the Deep Delve server. Try one device for now."])
         if k in (ord("q"), ord("Q"), 27):
             return None
 
 
-def run(win, seed: int | None, daily: bool = False, coop: bool = False) -> None:
+def run(win, seed: int | None, daily: bool = False, coop: bool = False,
+        chained: bool = False) -> None:
     try:
         curses.curs_set(0)
     except curses.error:
         pass  # not every console can hide the cursor
     init_colors()
     win.keypad(True)
-    if seed is None and not daily and not coop:
-        choice = menu(win)  # `--seed`, `--daily` and `--coop` skip the menu
+    if seed is None and not daily and not coop and not chained:
+        choice = menu(win)  # `--seed`, `--daily`, `--coop` and `--chained` skip the menu
         if choice is None:
             return
-        daily, coop = choice == "daily", choice == "coop"
+        daily, coop, chained = choice == "daily", choice == "coop", choice == "chained"
     if daily:
         today = runlog.today_utc()
         seed, day = runlog.daily_seed(today), today.isoformat()
     else:
         day = None
-    if coop:
+    if coop or chained:
         names = ask_coop_names(win)
         if names is None:
             return
-        g = CoopGame(seed, daily_date=day, names=names)
+        g = (ChainedGame if chained else CoopGame)(seed, daily_date=day, names=names)
         while play_coop(win, g):
             g = next_coop(g)
         return

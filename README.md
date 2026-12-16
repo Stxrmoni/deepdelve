@@ -69,6 +69,14 @@ The 5 keys are shared, and to go down you both have to be next to the stairs. If
 other can carry on: take the stairs and the fallen player gets back up with half health. The run ends
 when you both fall. Co-op runs go on their own leaderboard, as "You + Partner". Online co-op with a room code is
 planned.
+
+### Chained co-op (two players, one keyboard, one life)
+
+`deepdelve --chained`, or pick it from the menu. Same keys as co-op, but you're tied together and share
+one health bar and one stock of potions. The chain follows the floor: 3 steps apart is fine, at 4 it
+strains (-1 shared HP a round), at 5 it's stretched (-2 a round), and you can't go further. There's no
+reviving: when the shared health is gone, the run is over. It has its own leaderboard. Online co-op will
+count on the same boards as one-device play.
 When you die, press `s` to submit your run to the
 [leaderboard](https://stxrmoni.github.io/deepdelve/leaderboard/).
 
