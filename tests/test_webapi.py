@@ -1,4 +1,5 @@
 import json
+import os
 import unittest
 
 from deepdelve import webapi
@@ -270,7 +271,8 @@ class BundleTests(unittest.TestCase):
                 "    assert json.loads(webapi.view(21, 13))['mode'] == mode\n"
                 "print('ok')\n")
             r = subprocess.run([sys.executable, "-c", code], cwd=str(Path(d) / "site"),
-                               env={},
+                               # Windows can't start Python with an empty environment.
+                               env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"},
                                capture_output=True, text=True)
             self.assertEqual((r.returncode, r.stdout.strip()), (0, "ok"), r.stderr)
 
