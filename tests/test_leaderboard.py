@@ -70,6 +70,11 @@ class PayloadTests(unittest.TestCase):
             p = build_payload(CoopGame(9, names=names), account, None)
             self.assertEqual(p["partner"], partner, names)
 
+    def test_payload_chained_mode_names_the_partner(self):
+        from deepdelve.chained import ChainedGame
+        p = build_payload(ChainedGame(9, names=("Bob", "Star")), "Star", None)
+        self.assertEqual((p["mode"], p["partner"]), ("chained", "Bob"))
+
     def test_payload_daily_date(self):
         self.assertEqual(build_payload(played_game(), "T", "2026-12-16")["daily_date"], "2026-12-16")
 

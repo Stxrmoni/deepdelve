@@ -150,7 +150,7 @@ def recover_name(name: str, code: str, url: str | None = None,
 
 def _partner(game, account: str) -> str:
     """The co-op player who isn't the account holder ('' for solo)."""
-    if getattr(game, "mode", "solo") != "coop":
+    if getattr(game, "mode", "solo") not in ("coop", "chained"):
         return ""
     first, second = (p.name for p in game.players)
     return first if second.lower() == account.lower() else second

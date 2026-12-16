@@ -50,8 +50,8 @@ def record(g, name="Tester", version=__version__, **changes):
 def in_process(version, seed, actions, daily_date, mode="solo"):
     if version != __version__:
         raise LookupError(version)
-    from deepdelve.runlog import replay, replay_coop
-    g = (replay_coop if mode == "coop" else replay)(seed, actions, daily_date)
+    from deepdelve.runlog import replay, replay_chained, replay_coop
+    g = {"coop": replay_coop, "chained": replay_chained}.get(mode, replay)(seed, actions, daily_date)
     return g.depth, g.turns, g.dead
 
 
@@ -194,6 +194,60 @@ def row(name, depth, turns, version="26.1", daily_date="", created="2026-12-16 1
     return {"name": name, "verified_depth": depth, "claimed_turns": turns, "version": version,
             "daily_date": daily_date, "created": created, "seed": seed, "mode": mode,
             "partner": partner}
+
+
+_CHAINED = None
+
+
+def chained_died():
+    global _CHAINED
+    if _CHAINED is None:
+        from deepdelve.chained import ChainedGame
+        from tests.coopbot import play_bot
+        _CHAINED = play_bot(1, cls=ChainedGame)
+        assert _CHAINED.dead
+    return _CHAINED
+
+
+class ChainedCheckTests(unittest.TestCase):
+    def rec(self, **changes):
+        r = record(chained_died(), partner="Bob", mode="chained")
+        r.update(changes)
+        return r
+
+    def test_verifies_an_honest_chained_run(self):
+        g = chained_died()
+        self.assertEqual(check_run(self.rec(), in_process), ("verified", g.depth, ""))
+
+    def test_a_chained_run_is_not_a_coop_run(self):
+        self.assertEqual(check_run(self.rec(mode="coop"), in_process)[0], "rejected")
+
+    def test_chained_needs_a_valid_partner(self):
+        self.assertEqual(check_run(self.rec(partner="two words"), in_process)[2], "bad name")
+        self.assertEqual(check_run(self.rec(partner=""), in_process)[2], "bad name")
+
+    def test_inflated_chained_depth_is_rejected(self):
+        rec = self.rec()
+        rec["claimed_depth"] += 1
+        self.assertEqual(check_run(rec, in_process)[2], "claim mismatch")
+
+
+class ChainedBoardTests(unittest.TestCase):
+    def test_chained_has_its_own_board(self):
+        boards = build_boards(
+            [row("A", 5, 90), row("A", 4, 80, mode="coop", partner="B"),
+             row("A", 3, 70, mode="chained", partner="B"),
+             row("C", 6, 70, mode="chained", partner="D", daily_date="2026-12-16")],
+            "2026-12-16", current="26.1")["versions"]["26.1"]
+        self.assertEqual([(r["name"], r["depth"]) for r in boards["chained"]["all_time"]],
+                         [("C + D", 6), ("A + B", 3)])
+        self.assertEqual([r["name"] for r in boards["chained"]["daily"]["runs"]], ["C + D"])
+        self.assertEqual([r["name"] for r in boards["coop"]["all_time"]], ["A + B"])
+        self.assertEqual([r["name"] for r in boards["all_time"]], ["A"])
+
+    def test_current_version_has_an_empty_chained_board(self):
+        board = build_boards([], "2026-12-16", current="26.1")["versions"]["26.1"]
+        self.assertEqual(board["chained"]["all_time"], [])
 
 
 class CoopBoardTests(unittest.TestCase):

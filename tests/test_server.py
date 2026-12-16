@@ -194,6 +194,10 @@ class AccountServerTests(PocketBaseTestCase):
         _, rec = request("GET", f"{RUNS}/{data['id']}", token=self.token)
         self.assertEqual((rec["mode"], rec["partner"]), ("coop", "Bob"))
 
+    def test_runs_accept_chained_mode(self):
+        status, data = request("POST", RUNS, payload(mode="chained", partner="Bob"))
+        self.assertEqual(status, 200, data)
+
     def test_runs_refuse_bad_mode_or_partner(self):
         self.assertEqual(request("POST", RUNS, payload(mode="trio"))[0], 400)
         self.assertEqual(request("POST", RUNS, payload(mode="coop", partner="two words"))[0], 400)
