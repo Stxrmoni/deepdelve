@@ -34,12 +34,16 @@ worse the further apart you are. One device only for now; online comes later wit
 - **Going down:** the same rule as co-op (both next to the stairs). The pool heals 40% of its
   maximum, as in solo.
 - **Screen:** one HP bar for the pair, "CHAIN: 3/5" with a taut marker, and a line drawn of
-  `:` tiles between the players where the floor allows it.
+  `:` tiles along the floor between the players.
 - **Leaderboard:** the `chained` mode, with its own board next to Solo and Co-op, listed as
   "Star + Friend" with the same one-row-per-player rules as co-op. Re-played by the verifier
   from the seed and both players' keypresses.
 - **Menu:** `[1] Solo`, `[2] Daily`, `[3] Co-op: one device`, `[4] Chained co-op: one device`,
   `[5] Online co-op (coming soon)`. `--chained` skips the menu.
+
+- **One board per mode, however you play it.** Regular co-op and chained co-op each have one
+  leaderboard. When online play arrives it counts on the same boards as one-device play: the
+  verifier re-plays the keypresses and doesn't care which way they were typed.
 
 ## Approaches considered
 1. **A `ChainedGame` subclass of `CoopGame`.** Picked: it reuses everything and only

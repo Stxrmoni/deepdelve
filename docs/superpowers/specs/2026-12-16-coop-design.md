@@ -60,6 +60,10 @@ built once that server is up. Chained co-op comes later as its own mode.
     co-op will check both names later.
 - **Daily.** Co-op can play the daily seed too, and it goes on the co-op daily board.
 
+## Online play and the leaderboard
+Online co-op will use the same leaderboard as one-device co-op (decided with the owner on
+2026-12-16). Runs have no "device" field, and the verifier re-plays them the same way.
+
 ## Non-goals
 - Online play (not until the server is up).
 - More than 2 players.
