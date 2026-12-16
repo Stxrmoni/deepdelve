@@ -296,7 +296,7 @@ def death_screen(win, g: Game, submit=leaderboard.submit, claim=leaderboard.clai
         "BOTH FALLEN" if coop else "YOU DIED",
         "",
         (f"{g.players[0].name} and {g.players[1].name} fell at {depth_label(g.depth)}, "
-         f"to a {g.killed_by}.") if coop
+         f"to {'the chain' if g.killed_by == 'chain' else 'a ' + g.killed_by}.") if coop
         else f"Killed by a {g.killed_by} at {depth_label(g.depth)}.",
         f"Kills: {g.kills}    {'Rounds' if coop else 'Turns'}: {g.turns}    Seed: {g.seed}"
         + ("    DAILY " + g.daily_date if g.daily_date else ""),
@@ -459,7 +459,8 @@ def draw_coop(win, g: CoopGame, chosen: dict) -> None:
                 put(win, top + sy, sx, glyph, attr())
     if g.mode == "chained":
         for x, y in g.chain_path():
-            if (x, y) in g.explored and 0 <= x - ox < view_w and 0 <= y - oy < view_h:
+            if ((x, y) in g.explored and (x, y) not in g.items and lv.tile(x, y) != STAIRS
+                    and 0 <= x - ox < view_w and 0 <= y - oy < view_h):
                 put(win, top + y - oy, x - ox, ":", curses.A_BOLD)
     # Fallen first, then monsters, then the living: nothing alive is ever hidden by a body.
     for i, p in enumerate(g.players):
@@ -487,7 +488,7 @@ def choose_round(win, g: CoopGame) -> dict | None:
         if k == 27:
             return None
         if k == ord("?"):
-            show_text(win, COOP_HELP)
+            show_text(win, CHAINED_HELP if g.mode == "chained" else COOP_HELP)
             continue
         hit = coop_action(k)
         if hit is None:
@@ -495,11 +496,17 @@ def choose_round(win, g: CoopGame) -> dict | None:
         i, c = hit
         if i not in need or i in chosen:
             continue
-        why = g.refusal(i, c)
+        why = g.refusal_after(i, c, chosen)
         if why:
             g.log(why)  # it would do nothing, so it doesn't use up the action
             continue
         chosen[i] = c
+        if i == 0 and 1 in chosen:
+            # Player 1 moves first, so player 2's earlier pick may no longer work.
+            why = g.refusal_after(1, chosen[1], chosen)
+            if why:
+                del chosen[1]
+                g.log(why + f" {g.players[1].name}, pick again.")
     return chosen
 
 

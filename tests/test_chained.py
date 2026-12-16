@@ -1,4 +1,6 @@
+import curses
 import unittest
+from unittest import mock
 
 from deepdelve.coop import ACTIONS
 from deepdelve.chained import (CHAIN_MAX, ChainedGame, START_HP, STRAIN_AT_4, STRAIN_AT_5)
@@ -106,12 +108,58 @@ class ChainTests(unittest.TestCase):
         self.assertTrue(g.dead)
         self.assertEqual(g.killed_by, "chain")
 
+    def test_death_says_the_chain(self):
+        g = self.g
+        apart(g, 5)
+        g.hp = 1
+        rounds(g, [".."])
+        self.assertIn("killed by the chain", " ".join(g.messages))
+
     def test_chain_path_joins_the_players(self):
         apart(self.g, 4)
         a, b = self.g.players
         path = self.g.chain_path()
         self.assertEqual(len(path), 3)  # the tiles between them
         self.assertTrue(all(a.x < x < b.x for x, _ in path))
+
+
+class PlanningTests(unittest.TestCase):
+    def setUp(self):
+        patch = mock.patch.object(curses, "color_pair", lambda n: n << 8, create=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.g = ChainedGame(3, names=("Star", "Bob"))
+        open_hall(self.g)
+        apart(self.g, 4)
+
+    def test_player_two_is_checked_against_where_player_one_will_be(self):
+        # Alone each move is fine (the gap goes to 5), but both together make it 6.
+        self.assertIsNone(self.g.refusal(0, "h"))
+        self.assertIsNone(self.g.refusal(1, "l"))
+        self.assertEqual(self.g.refusal_after(1, "l", {0: "h"}), "The chain is taut.")
+        self.assertIsNone(self.g.refusal_after(1, "l", {}))
+        self.assertIsNone(self.g.refusal_after(1, "h", {0: "h"}))
+
+    def test_player_two_cant_pick_the_tile_player_one_is_taking(self):
+        g = ChainedGame(3, names=("Star", "Bob"))
+        open_hall(g)
+        a, b = g.players
+        a.x, b.x = a.x, a.x + 2  # one empty tile between them
+        self.assertEqual(g.refusal_after(1, "h", {0: "l"}), "Star is moving there.")
+
+    def test_choose_round_refuses_the_pair_move_and_asks_again(self):
+        from deepdelve import ui
+        from .test_ui_submit import FakeWin
+        win = FakeWin([ord("a"), curses.KEY_RIGHT, ord("0")])
+        self.assertEqual(ui.choose_round(win, self.g), {0: "h", 1: "."})
+        self.assertIn("The chain is taut.", self.g.messages)
+
+    def test_a_pick_made_first_is_dropped_if_the_other_player_makes_it_impossible(self):
+        from deepdelve import ui
+        from .test_ui_submit import FakeWin
+        win = FakeWin([curses.KEY_RIGHT, ord("a"), ord("0")])  # Bob picks first, then Star
+        self.assertEqual(ui.choose_round(win, self.g), {0: "h", 1: "."})
+        self.assertIn("The chain is taut. Bob, pick again.", self.g.messages)
 
 
 class SharedLifeTests(unittest.TestCase):

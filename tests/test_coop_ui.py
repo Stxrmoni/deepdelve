@@ -187,6 +187,35 @@ class CoopUITests(unittest.TestCase):
         self.assertEqual(sorted(ch for pos, ch in cells.items() if pos[0] == row and ch == ":"),
                          [":", ":", ":"])
 
+    def test_chain_never_hides_an_item_or_the_stairs(self):
+        from deepdelve.chained import ChainedGame
+        g = ChainedGame(3)
+        y, x0 = g.level.start[1], g.level.start[0]
+        for x in range(x0 - 2, x0 + 8):
+            g.level.tiles[y][x] = "."
+        a, b = g.players
+        a.x, a.y, b.x, b.y = x0, y, x0 + 4, y
+        g.monsters, g.items = [], {(x0 + 2, y): "key"}
+        g.explored = {(x, y) for x in range(x0 - 2, x0 + 8)}
+        g.visible = set(g.explored)
+        cells = {}
+
+        class Painter(FakeWin):
+            def addstr(self, yy, xx, text, attr=0):
+                for k, ch in enumerate(text):
+                    cells[(yy, xx + k)] = ch
+
+        ui.draw_coop(Painter([]), g, {})
+        row = [pos for pos, ch in cells.items() if ch == "@" and pos[0] >= 3][0][0]
+        self.assertEqual(sum(1 for pos, ch in cells.items() if pos[0] == row and ch == ":"), 2)
+
+    def test_help_key_in_a_chained_game_shows_the_chained_rules(self):
+        from deepdelve.chained import ChainedGame
+        shown = []
+        with mock.patch.object(ui, "show_text", lambda win, lines: shown.append(lines)):
+            ui.choose_round(FakeWin(keys("?") + [27]), ChainedGame(1))
+        self.assertEqual(shown, [ui.CHAINED_HELP])
+
     def test_chained_death_screen_names_the_cause(self):
         from deepdelve.chained import ChainedGame
         g = ChainedGame(1, names=("Star", "Bob"))
@@ -195,7 +224,7 @@ class CoopUITests(unittest.TestCase):
         self.assertFalse(ui.death_screen(win, g, submit=lambda *a, **k: (True, ""),
                                          claim=None, recover=None))
         self.assertIn("Star and Bob", win.screen())
-        self.assertIn("chain", win.screen())
+        self.assertIn("to the chain", win.screen())
 
     def test_next_chained_game_stays_chained(self):
         from deepdelve.chained import ChainedGame

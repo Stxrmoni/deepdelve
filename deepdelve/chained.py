@@ -65,7 +65,8 @@ class ChainedGame(CoopGame):
         self.hp -= dmg
         if self.hp <= 0:
             self.hp, self.over, self.killed_by = 0, True, cause
-            self.log(f"You fall together at {depth_label(self.depth)}, killed by a {cause}.")
+            by = "the chain" if cause == "chain" else f"a {cause}"
+            self.log(f"You fall together at {depth_label(self.depth)}, killed by {by}.")
 
     # ------------------------------------------------------------------ rules
 
@@ -88,6 +89,20 @@ class ChainedGame(CoopGame):
             return None
         other = self.players[1 - i]
         if distance_map(self.level, (other.x, other.y)).get((nx, ny), 99) > CHAIN_MAX:
+            return "The chain is taut."
+        return None
+
+    def refusal_after(self, i: int, c: str, chosen: dict) -> str | None:
+        why = super().refusal_after(i, c, chosen)
+        if why or i == 0 or 0 not in chosen or c not in ACTIONS:
+            return why
+        p = self.players[i]
+        dx, dy = ACTIONS[c]
+        target = (p.x + dx, p.y + dy)
+        if self.monster_at(*target) or self.level.tile(*target) == STAIRS:
+            return None
+        first = self._destination(0, chosen[0])
+        if distance_map(self.level, first).get(target, 99) > CHAIN_MAX:
             return "The chain is taut."
         return None
 

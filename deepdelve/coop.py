@@ -162,6 +162,31 @@ class CoopGame(Game):
                     return f"Wait for {q.name} at the stairs."
         return None
 
+    def _destination(self, i: int, c: str) -> tuple[int, int]:
+        """Where player i ends up after action c (their own tile if they don't move)."""
+        p = self.players[i]
+        if c not in ACTIONS:
+            return p.x, p.y
+        dx, dy = ACTIONS[c]
+        nx, ny = p.x + dx, p.y + dy
+        if (self.monster_at(nx, ny) or self.player_at(nx, ny) or not self.level.walkable(nx, ny)
+                or self.level.tile(nx, ny) == STAIRS):
+            return p.x, p.y
+        return nx, ny
+
+    def refusal_after(self, i: int, c: str, chosen: dict) -> str | None:
+        """Like refusal(), but for player 2 once player 1 has picked: player 1 moves first,
+        so what's checked is the board after their move."""
+        why = self.refusal(i, c)
+        if why or i == 0 or 0 not in chosen or c not in ACTIONS:
+            return why
+        p = self.players[i]
+        dx, dy = ACTIONS[c]
+        if (p.x + dx, p.y + dy) == self._destination(0, chosen[0]) != (self.players[0].x,
+                                                                       self.players[0].y):
+            return f"{self.players[0].name} is moving there."
+        return None
+
     def play_round(self, get_action: Callable[[int], str]) -> None:
         """Each living player acts in turn (get_action(i) gives player i's action), then
         the monsters act. Going down the stairs ends the round."""
