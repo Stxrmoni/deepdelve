@@ -52,6 +52,16 @@ def replay_coop(seed: int, actions: str, daily_date: str | None = None):
     return _replay_pairs(CoopGame(seed, daily_date=daily_date), actions)
 
 
+def replay_hardcore(seed: int, actions: str, daily_date: str | None = None) -> Game:
+    """Re-run a recorded hardcore game."""
+    from .hardcore import HardcoreGame
+
+    game = HardcoreGame(seed, daily_date=daily_date)
+    for c in actions:
+        apply_action(game, c)
+    return game
+
+
 def replay_chained(seed: int, actions: str, daily_date: str | None = None):
     """Re-run a recorded chained co-op game."""
     from .chained import ChainedGame

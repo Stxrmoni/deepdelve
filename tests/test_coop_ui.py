@@ -122,13 +122,14 @@ class CoopUITests(unittest.TestCase):
     # ------------------------------------------------------------------- menu
 
     def test_menu_choices(self):
-        for key, expected in [("1", "solo"), ("2", "daily"), ("3", "coop"), ("4", "chained")]:
+        for key, expected in [("1", "solo"), ("2", "daily"), ("3", "coop"), ("4", "chained"),
+                              ("5", "hardcore")]:
             self.assertEqual(ui.menu(FakeWin(keys(key))), expected)
         self.assertIsNone(ui.menu(FakeWin(keys("q"))))
         self.assertIsNone(ui.menu(FakeWin([27])))
 
     def test_online_option_says_coming_soon_and_returns_to_menu(self):
-        win = FakeWin(keys("5") + keys(" ") + keys("1"))
+        win = FakeWin(keys("6") + keys(" ") + keys("1"))
         self.assertEqual(ui.menu(win), "solo")
         self.assertEqual(win.keys, [])
 

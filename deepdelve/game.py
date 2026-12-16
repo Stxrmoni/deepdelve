@@ -73,13 +73,19 @@ _DIR_KEY = {
 
 class Game:
     mode = "solo"
+    start_depth = 0  # hardcore starts deeper...
+    depth_step = 1   # ...and skips levels on every staircase
+    count_factor = 1.0   # how many monsters, relative to the normal count
+    stat_factor = 1.0    # monster hp and damage, relative to normal
+    potion_factor = 1.0  # how many potions lie around
+    notice_radius = NOTICE_RADIUS
 
     def __init__(self, seed: int | None = None, daily_date: str | None = None):
         self.seed = seed if seed is not None else random.randrange(2**32)
         self.daily_date = daily_date
         self.actions = ""  # every command, in order; see deepdelve.runlog
         self.rng = random.Random(self.seed)
-        self.depth = 0
+        self.depth = self.start_depth
         self.max_hp = 20
         self.hp = self.max_hp
         self.attack = 2
@@ -122,7 +128,10 @@ class Game:
     def _place_items(self) -> None:
         cells = self._free_cells()
         self.rng.shuffle(cells)
-        wanted = ["potion"] * (1 if self.depth == 0 else 2 + self.depth // 4)
+        n_potions = 1 if self.depth == 0 else 2 + self.depth // 4
+        if self.potion_factor != 1.0:
+            n_potions = max(1, round(n_potions * self.potion_factor))
+        wanted = ["potion"] * n_potions
         if self.depth > 0 and self.rng.random() < 0.4:
             wanted.append(self.rng.choice(["whetstone", "charm"]))
         for kind in wanted:
@@ -130,7 +139,7 @@ class Game:
                 self.items[cells.pop()] = kind
 
     def _place_monsters(self) -> None:
-        count = monster_count(self.depth)
+        count = round(monster_count(self.depth) * self.count_factor)
         if count == 0:
             return
         kinds = [k for k in MONSTER_KINDS if k.min_depth <= self.depth]
@@ -143,6 +152,8 @@ class Game:
         for _ in range(min(count, len(cells))):
             kind = self.rng.choices(kinds, weights)[0]
             hp, dmg = scaled_stats(kind, self.depth)
+            if self.stat_factor != 1.0:
+                hp, dmg = round(hp * self.stat_factor), round(dmg * self.stat_factor)
             x, y = cells.pop()
             self.monsters.append(Monster(kind, x, y, hp, dmg))
 
@@ -238,7 +249,7 @@ class Game:
         return True
 
     def descend(self) -> None:
-        self.depth += 1
+        self.depth += self.depth_step
         self.new_level()
         # Surviving a level toughens you a little, so skill can keep pace with depth.
         self.max_hp += 3
@@ -300,7 +311,7 @@ class Game:
         dist = distance_map(self.level, (self.px, self.py))
         for m in list(self.monsters):
             if not m.aware:
-                if (m.x, m.y) in self.visible and dist.get((m.x, m.y), 99) <= NOTICE_RADIUS:
+                if (m.x, m.y) in self.visible and dist.get((m.x, m.y), 99) <= self.notice_radius:
                     m.aware = True
                 else:
                     continue

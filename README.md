@@ -70,6 +70,13 @@ other can carry on: take the stairs and the fallen player gets back up with half
 when you both fall. Co-op runs go on their own leaderboard, as "You + Partner". Online co-op with a room code is
 planned.
 
+### Hardcore (one player, one life, starts deep)
+
+`deepdelve --hardcore`, or pick it from the menu. You start at 500m with 32 HP, a stronger attack and
+1 spare potion, and every staircase drops you three levels instead of one, so the monsters scale up
+three times as fast. On top of that there are about 60% more of them, they hit and take 40% harder,
+they notice you from further away, and only half as many potions lie around. It has its own leaderboard.
+
 ### Chained co-op (two players, one keyboard, one life)
 
 `deepdelve --chained`, or pick it from the menu. Same keys as co-op, but you're tied together and share

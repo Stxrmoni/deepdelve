@@ -17,9 +17,12 @@ _VALID = set(ACTION_KEYS) | {".", "p"}
 _ITEM = {"key": "k", "potion": "!", "whetstone": "/", "charm": "&"}
 
 
-def start(seed: int | None = None, daily: bool = False) -> None:
+def start(seed: int | None = None, daily: bool = False, mode: str = "solo") -> None:
     global _game
-    if daily:
+    if mode == "hardcore":
+        from .hardcore import HardcoreGame
+        _game = HardcoreGame(seed)
+    elif daily:
         today = today_utc()
         _game = Game(daily_seed(today), daily_date=today.isoformat())
     else:

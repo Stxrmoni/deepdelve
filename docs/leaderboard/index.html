@@ -55,7 +55,7 @@ footer{color:var(--muted);font-size:14px}
 
 <div class="bar">
   <label for="mode">Mode</label>
-  <select id="mode"><option value="solo">Solo</option><option value="coop">Co-op</option><option value="chained">Chained co-op</option></select>
+  <select id="mode"><option value="solo">Solo</option><option value="coop">Co-op</option><option value="chained">Chained co-op</option><option value="hardcore">Hardcore</option></select>
   <label for="ver">Version</label>
   <select id="ver"></select>
 </div>
@@ -75,7 +75,7 @@ footer{color:var(--muted);font-size:14px}
 
 <footer>
   <p>Play today's daily with <code>deepdelve --daily</code>, or two players on one keyboard with
-  <code>deepdelve --coop</code> or <code>deepdelve --chained</code>. When you die, press <code>s</code> to submit.
+  <code>deepdelve --coop</code>, <code>deepdelve --chained</code> or <code>deepdelve --hardcore</code>. When you die, press <code>s</code> to submit.
   Each version keeps its own board, and older versions can be downloaded from
   <a href="https://github.com/Stxrmoni/deepdelve/releases">Releases</a>.</p>
   <p id="updated"></p>
@@ -164,7 +164,7 @@ function render() {
   const params = new URLSearchParams(location.search);
   const wanted = params.get("v");
   sel.value = versions.includes(wanted) ? wanted : (data && data.current) || versions[0] || "";
-  $("mode").value = ["coop", "chained"].includes(params.get("m")) ? params.get("m") : "solo";
+  $("mode").value = ["coop", "chained", "hardcore"].includes(params.get("m")) ? params.get("m") : "solo";
   show();
   if (data && data.updated) {
     $("updated").textContent = "Updated " + new Date(data.updated).toLocaleString() + ".";

@@ -51,10 +51,12 @@ SNIPPET = """
 import json, sys
 sys.path.insert(0, sys.argv[1])
 try:
-    if sys.argv[4] in ("coop", "chained"):
+    if sys.argv[4] in ("coop", "chained", "hardcore"):
         try:
             if sys.argv[4] == "coop":
                 from deepdelve.runlog import replay_coop as play
+            elif sys.argv[4] == "hardcore":
+                from deepdelve.runlog import replay_hardcore as play
             else:
                 from deepdelve.runlog import replay_chained as play
         except ImportError:  # that release doesn't have this mode
@@ -147,7 +149,7 @@ def check_run(rec: dict, replayer: Replayer,
     if not actions or len(actions) > MAX_ACTIONS or not set(actions) <= ACTION_CHARS:
         return reject("bad actions")
     mode = rec.get("mode") or "solo"
-    if mode not in ("solo", "coop", "chained"):
+    if mode not in ("solo", "coop", "chained", "hardcore"):
         return reject("bad mode")
     if mode in ("coop", "chained"):
         partner = rec.get("partner") or ""
@@ -218,9 +220,10 @@ def build_boards(verified: list[dict], today: str, current: str = __version__) -
         solo = [r for r in runs if (r.get("mode") or "solo") == "solo"]
         coop = [r for r in runs if r.get("mode") == "coop"]
         chained = [r for r in runs if r.get("mode") == "chained"]
+        hardcore = [r for r in runs if r.get("mode") == "hardcore"]
         # solo stays at the top level; co-op has its own board beside it
         versions[v] = {**board(solo, False), "coop": board(coop, True),
-                       "chained": board(chained, True)}
+                       "chained": board(chained, True), "hardcore": board(hardcore, False)}
     return {"updated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "current": current, "versions": versions}
 

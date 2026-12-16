@@ -50,8 +50,9 @@ def record(g, name="Tester", version=__version__, **changes):
 def in_process(version, seed, actions, daily_date, mode="solo"):
     if version != __version__:
         raise LookupError(version)
-    from deepdelve.runlog import replay, replay_chained, replay_coop
-    g = {"coop": replay_coop, "chained": replay_chained}.get(mode, replay)(seed, actions, daily_date)
+    from deepdelve.runlog import replay, replay_chained, replay_coop, replay_hardcore
+    g = {"coop": replay_coop, "chained": replay_chained,
+         "hardcore": replay_hardcore}.get(mode, replay)(seed, actions, daily_date)
     return g.depth, g.turns, g.dead
 
 

@@ -52,6 +52,8 @@ def main() -> None:
                         help="two players on one keyboard (skips the menu)")
     parser.add_argument("--chained", action="store_true",
                         help="chained co-op: two players, one keyboard, one life")
+    parser.add_argument("--hardcore", action="store_true",
+                        help="hardcore: start at 500m, drop 3 levels per staircase, one life")
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--selftest", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -67,7 +69,7 @@ def main() -> None:
     from .ui import run
 
     try:
-        curses.wrapper(run, args.seed, args.daily, args.coop, args.chained)
+        curses.wrapper(run, args.seed, args.daily, args.coop, args.chained, args.hardcore)
     except Exception:
         # A double-clicked .exe closes its window on exit, so keep errors on screen.
         if getattr(sys, "frozen", False):

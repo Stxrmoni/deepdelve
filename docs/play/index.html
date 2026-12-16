@@ -50,6 +50,7 @@ small{color:var(--muted)}
   <p>Find 5 keys on each level, then take the stairs down. One life.</p>
   <button class="big" id="solo">New run</button>
   <button id="daily">Today's daily dungeon</button>
+  <button id="hard">Hardcore: start at 500m, much deadlier</button>
   <small id="best"></small>
   <small>On iPhone: tap Share, then <b>Add to Home Screen</b> to play it like an app.
   The terminal version is on <a href="https://github.com/Stxrmoni/deepdelve">GitHub</a>; the
@@ -125,24 +126,27 @@ function act(a) {
   py.runPython(`import deepdelve.webapi as w; w.act(${JSON.stringify(a)})`);
   render();
 }
-function start(daily) {
-  mode = daily ? "daily" : "solo";
-  py.runPython(`import deepdelve.webapi as w; w.start(daily=${daily ? "True" : "False"})`);
+function start(kind) {
+  mode = kind;
+  py.runPython(`import deepdelve.webapi as w; w.start(daily=${kind === "daily" ? "True" : "False"}, mode=${JSON.stringify(kind === "hardcore" ? "hardcore" : "solo")})`);
   $("menu").classList.add("hide"); $("game").classList.remove("hide");
   $("dead").classList.add("hide"); $("controls").classList.remove("hide");
   render();
 }
 function showMenu() {
   $("game").classList.add("hide"); $("menu").classList.remove("hide");
-  const s = localStorage.getItem("dd-best-solo"), d = localStorage.getItem("dd-best-daily");
-  $("best").textContent = (s || d) ? `Your best depth: ${s ? "solo level " + s : ""}${s && d ? ", " : ""}${d ? "daily level " + d : ""}` : "";
+  const names = {solo: "solo", daily: "daily", hardcore: "hardcore"};
+  const got = Object.keys(names).filter(k => localStorage.getItem("dd-best-" + k))
+    .map(k => `${names[k]} level ${localStorage.getItem("dd-best-" + k)}`);
+  $("best").textContent = got.length ? "Your best depth: " + got.join(", ") : "";
 }
 
 document.querySelectorAll("[data-a]").forEach(b =>
   b.addEventListener("pointerdown", e => { e.preventDefault(); act(b.dataset.a); }));
-$("solo").onclick = () => start(false);
-$("daily").onclick = () => start(true);
-$("again").onclick = () => start(false);
+$("solo").onclick = () => start("solo");
+$("daily").onclick = () => start("daily");
+$("hard").onclick = () => start("hardcore");
+$("again").onclick = () => start(mode === "hardcore" ? "hardcore" : "solo");
 $("tomenu").onclick = $("menubtn").onclick = showMenu;
 window.addEventListener("resize", () => { if (py && !$("game").classList.contains("hide")) render(); });
 const KEYMAP = {ArrowUp:"k",ArrowDown:"j",ArrowLeft:"h",ArrowRight:"l",h:"h",j:"j",k:"k",l:"l",y:"y",u:"u",b:"b",n:"n",

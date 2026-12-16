@@ -9,6 +9,7 @@ from . import leaderboard, runlog
 from .chained import CHAIN_MAX, ChainedGame
 from .coop import CoopGame
 from .game import KEYS_NEEDED, Game, depth_label
+from .hardcore import HardcoreGame
 from .mapgen import STAIRS, WALL
 
 MIN_W, MIN_H = 60, 20
@@ -339,8 +340,8 @@ def death_screen(win, g: Game, submit=leaderboard.submit, claim=leaderboard.clai
 def next_game(g: Game) -> Game:
     """The run after `g`: daily mode replays the same dungeon, otherwise a new one."""
     if g.daily_date:
-        return Game(g.seed, daily_date=g.daily_date)
-    return Game(random.randrange(2**32))
+        return type(g)(g.seed, daily_date=g.daily_date)
+    return type(g)(random.randrange(2**32))
 
 
 # ------------------------------------------------------------------- co-op
@@ -554,7 +555,8 @@ MENU = [
     ("2", "Daily dungeon (the same for everyone today)"),
     ("3", "Co-op: one device (two players, one keyboard)"),
     ("4", "Chained co-op: one device (tied together, one life)"),
-    ("5", "Online co-op with a room code (coming soon)"),
+    ("5", "Hardcore (start at 500m, drop 3 levels a staircase, one life)"),
+    ("6", "Online co-op with a room code (coming soon)"),
 ]
 
 
@@ -577,6 +579,8 @@ def menu(win) -> str | None:
         if k == ord("4"):
             return "chained"
         if k == ord("5"):
+            return "hardcore"
+        if k == ord("6"):
             message(win, ["ONLINE CO-OP IS COMING SOON",
                           "It needs the Deep Delve server. Try one device for now."])
         if k in (ord("q"), ord("Q"), 27):
@@ -584,18 +588,19 @@ def menu(win) -> str | None:
 
 
 def run(win, seed: int | None, daily: bool = False, coop: bool = False,
-        chained: bool = False) -> None:
+        chained: bool = False, hardcore: bool = False) -> None:
     try:
         curses.curs_set(0)
     except curses.error:
         pass  # not every console can hide the cursor
     init_colors()
     win.keypad(True)
-    if seed is None and not daily and not coop and not chained:
+    if seed is None and not daily and not coop and not chained and not hardcore:
         choice = menu(win)  # `--seed`, `--daily`, `--coop` and `--chained` skip the menu
         if choice is None:
             return
         daily, coop, chained = choice == "daily", choice == "coop", choice == "chained"
+        hardcore = choice == "hardcore"
     if daily:
         today = runlog.today_utc()
         seed, day = runlog.daily_seed(today), today.isoformat()
@@ -609,7 +614,7 @@ def run(win, seed: int | None, daily: bool = False, coop: bool = False,
         while play_coop(win, g):
             g = next_coop(g)
         return
-    g = Game(seed, daily_date=day)
+    g = (HardcoreGame if hardcore else Game)(seed, daily_date=day)
     show_text(win, HELP)
     while True:
         draw(win, g)
