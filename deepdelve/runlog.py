@@ -49,7 +49,17 @@ def replay_coop(seed: int, actions: str, daily_date: str | None = None):
     """Re-run a recorded co-op game. Raises ValueError for bad or half-finished rounds."""
     from .coop import CoopGame
 
-    game = CoopGame(seed, daily_date=daily_date)
+    return _replay_pairs(CoopGame(seed, daily_date=daily_date), actions)
+
+
+def replay_chained(seed: int, actions: str, daily_date: str | None = None):
+    """Re-run a recorded chained co-op game."""
+    from .chained import ChainedGame
+
+    return _replay_pairs(ChainedGame(seed, daily_date=daily_date), actions)
+
+
+def _replay_pairs(game, actions: str):
     it = iter(actions)
     pos = 0
 

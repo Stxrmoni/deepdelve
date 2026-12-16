@@ -9,8 +9,9 @@ from deepdelve.game import KEYS_NEEDED
 from deepdelve.mapgen import distance_map
 
 
-def play_bot(seed: int, max_rounds: int = 2000, daily_date: str | None = None) -> CoopGame:
-    g = CoopGame(seed, daily_date=daily_date)
+def play_bot(seed: int, max_rounds: int = 2000, daily_date: str | None = None,
+             cls=CoopGame) -> CoopGame:
+    g = cls(seed, daily_date=daily_date)
 
     def pick(i: int) -> str:
         p = g.players[i]

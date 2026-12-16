@@ -17,7 +17,7 @@ from .game import (KEYS_NEEDED, MONSTER_KINDS, NOTICE_RADIUS, POTION_HEAL, SIGHT
 from .mapgen import DIRS8, STAIRS, distance_map, generate
 
 ACTIONS = {key: d for d, key in _DIR_KEY.items()}
-MONSTER_FACTOR = 1.5
+MONSTER_FACTOR = 1.5  # monsters per level, compared with solo
 
 
 @dataclass
@@ -40,6 +40,7 @@ def _adjacent(ax: int, ay: int, bx: int, by: int) -> bool:
 
 class CoopGame(Game):
     mode = "coop"
+    monster_factor = MONSTER_FACTOR
 
     def __init__(self, seed: int | None = None, daily_date: str | None = None,
                  names: tuple[str, str] = ("Player 1", "Player 2")):
@@ -94,7 +95,7 @@ class CoopGame(Game):
         self.update_fov()
 
     def _place_monsters(self) -> None:
-        count = round(monster_count(self.depth) * MONSTER_FACTOR)
+        count = round(monster_count(self.depth) * self.monster_factor)
         if count == 0:
             return
         kinds = [k for k in MONSTER_KINDS if k.min_depth <= self.depth]

@@ -19,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MIGRATIONS = ROOT / "server" / "pb_migrations"
-PORT = 8091
+PORT = 18091  # not 8091: that is where a real server runs
 URL = f"http://127.0.0.1:{PORT}"
 ADMIN = ("test@example.com", "testpassword123")
 
