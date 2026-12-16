@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import date, datetime, timezone
@@ -72,6 +73,7 @@ else:
     print(json.dumps({"depth": g.depth, "turns": g.turns, "dead": g.dead, "stats": {
         "mode": getattr(g, "mode", "solo"), "depth": g.depth, "kills": getattr(g, "kills", 0),
         "turns": g.turns, "daily": bool(g.daily_date), "potions": stat("potions_drunk"),
+        "levels": g.depth - getattr(g, "start_depth", 0), "clean_levels": stat("best_clean"),
         "damage": stat("damage_taken"), "lowest_hp": stat("lowest_hp")}}))
 """
 
@@ -272,8 +274,16 @@ class PocketBase:
             return json.loads(r.read() or b"{}")
 
     def login(self, email: str, password: str) -> None:
-        self.token = self.call("POST", "/api/collections/_superusers/auth-with-password",
-                               {"identity": email, "password": password})["token"]
+        # PocketBase allows only a couple of logins every few seconds: wait and retry.
+        for attempt in range(4):
+            try:
+                self.token = self.call("POST", "/api/collections/_superusers/auth-with-password",
+                                       {"identity": email, "password": password})["token"]
+                return
+            except urllib.error.HTTPError as e:
+                if e.code != 429 or attempt == 3:
+                    raise
+                time.sleep(3)
 
     def records(self, filter_: str, fields: str = "", collection: str = "runs") -> list[dict]:
         items, page = [], 1
@@ -388,8 +398,7 @@ def process(pb, replayer: Replayer, budget: float) -> int:
         stats: dict = {}
         status, depth, reason = check_run(rec, replayer, players, stats)
         update = {"status": status, "verified_depth": depth, "reason": reason, "key": ""}
-        if status == "verified" and stats:
-            update["stats"] = stats
+        update["stats"] = stats if status == "verified" else {}  # never the client's own
         owner = players.get(str(rec.get("name", "")).lower())
         if status == "verified" and owner:
             update["name"] = owner["name"]  # the board shows the name as it was claimed

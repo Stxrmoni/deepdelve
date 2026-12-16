@@ -44,7 +44,7 @@ class HardcoreRulesTests(unittest.TestCase):
         self.assertEqual(len(HardcoreGame(1).monsters), round(monster_count(5) * 1.6))
         self.assertTrue(kinds)
 
-    def test_fewer_potions_lie_around_and_monsters_notice_from_further(self):
+    def test_fewer_potions_lie_around(self):
         potions = lambda g: sum(1 for v in g.items.values() if v == "potion")
         h = sum(potions(HardcoreGame(s)) for s in range(30))
         g = Game(1)
@@ -56,7 +56,6 @@ class HardcoreRulesTests(unittest.TestCase):
             g.new_level()
             solo += potions(g)
         self.assertLess(h, solo)
-        self.assertGreater(HardcoreGame.notice_radius, Game.notice_radius)
 
     def test_solo_is_unchanged(self):
         g = Game(3)

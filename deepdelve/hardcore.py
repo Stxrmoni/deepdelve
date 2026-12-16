@@ -16,11 +16,10 @@ class HardcoreGame(Game):
     count_factor = 1.6    # a lot more monsters...
     stat_factor = 1.4     # ...that hit harder and take more hits
     potion_factor = 0.5   # and half the potions
-    notice_radius = 12    # and they spot you from further away
 
     def __init__(self, seed: int | None = None, daily_date: str | None = None):
         super().__init__(seed, daily_date=daily_date)
-        # What a solo player would have earned by level 5, plus one spare potion.
+        # About what a solo player has by level 5 (a little less HP), plus one spare potion.
         self.max_hp = 20 + 3 * (START_DEPTH - 1)
         self.hp = self.max_hp
         self.attack = 2 + START_DEPTH // 2

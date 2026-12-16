@@ -127,7 +127,8 @@ function copyButton(seed) {
 }
 
 function flairOf(name) {
-  const p = data && data.players && data.players[String(name).toLowerCase()];
+  const key = String(name).toLowerCase();
+  const p = data && data.players && Object.prototype.hasOwnProperty.call(data.players, key) ? data.players[key] : null;
   if (!p || !p.flair) return null;
   return (data.catalogue || []).find((a) => a.id === p.flair) || null;
 }
@@ -149,7 +150,7 @@ function nameCell(label) {
 
 function renderAchievements() {
   const who = $("who").value.trim().toLowerCase();
-  const p = data && data.players && data.players[who];
+  const p = data && data.players && Object.prototype.hasOwnProperty.call(data.players, who) ? data.players[who] : null;
   const have = new Set(p ? p.achievements : []);
   $("whoinfo").textContent = who ? (p ? p.name + " has " + have.size + " of " + (data.catalogue || []).length
                                      : "No player with that name has a verified run yet.") : "";

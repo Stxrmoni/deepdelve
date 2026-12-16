@@ -98,6 +98,9 @@ class Game:
         self.potions_drunk = 0  # these three feed achievements (see achievements.py)
         self.damage_taken = 0
         self.lowest_hp = self.max_hp  # lowest HP while still alive
+        self.level_damage = 0  # damage taken on this level
+        self.clean_streak = 0  # levels in a row cleared without damage
+        self.best_clean = 0
         self.messages: list[str] = []
         self.new_level()
         self.log("You stand at the entrance. Find 5 keys, then take the stairs down.")
@@ -253,6 +256,9 @@ class Game:
         return True
 
     def descend(self) -> None:
+        self.clean_streak = self.clean_streak + 1 if self.level_damage == 0 else 0
+        self.best_clean = max(self.best_clean, self.clean_streak)
+        self.level_damage = 0
         self.depth += self.depth_step
         self.new_level()
         # Surviving a level toughens you a little, so skill can keep pace with depth.
@@ -300,6 +306,7 @@ class Game:
         dmg = self.rng.randint(max(1, m.dmg - 1), m.dmg + 1)
         self.hp -= dmg
         self.damage_taken += dmg
+        self.level_damage += dmg
         if self.hp > 0:
             self.lowest_hp = min(self.lowest_hp, self.hp)
         self.log(f"The {m.name} hits you for {dmg}.")

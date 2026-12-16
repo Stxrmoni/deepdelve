@@ -24,6 +24,9 @@ class ServerTests(PocketBaseTestCase):
     def test_public_cannot_create_verified_run(self):
         self.assertEqual(request("POST", RUNS, payload(status="verified"))[0], 400)
 
+    def test_public_cannot_set_stats(self):
+        self.assertEqual(request("POST", RUNS, payload(stats={"depth": 99}))[0], 400)
+
     def test_public_cannot_set_verified_depth_or_reason(self):
         self.assertEqual(request("POST", RUNS, payload(verified_depth=9))[0], 400)
         self.assertEqual(request("POST", RUNS, payload(reason="trust me"))[0], 400)
@@ -167,6 +170,17 @@ class AccountServerTests(PocketBaseTestCase):
                                                    "recovery_hash": HASH})[0], 200)
         self.assertEqual(request("POST", PLAYERS, {"name": "UNIQUE", "key_hash": HASH,
                                                    "recovery_hash": HASH})[0], 400)
+
+    def test_public_cannot_set_flair(self):
+        self.assertEqual(request("POST", PLAYERS, {"name": "Flashy", "key_hash": HASH,
+                                                   "recovery_hash": HASH, "flair": "bottomless"})[0], 400)
+
+    def test_public_can_ask_to_equip_but_not_read_or_self_apply(self):
+        EQ = "/api/collections/equips/records"
+        body = {"name": "Someone", "key": "a" * 64, "flair": "slayer", "status": "pending"}
+        self.assertEqual(request("POST", EQ, body)[0], 200)
+        self.assertEqual(request("POST", EQ, {**body, "status": "applied"})[0], 400)
+        self.assertEqual(request("GET", EQ)[0], 403)
 
     def test_bad_hash_refused(self):
         self.assertEqual(request("POST", PLAYERS, {"name": "Hashy", "key_hash": "nope",

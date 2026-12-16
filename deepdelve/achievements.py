@@ -24,9 +24,15 @@ def _tracked(s: dict, key: str) -> bool:
     return s.get(key) is not None
 
 
+def _levels(s: dict) -> int:
+    """Levels descended this run (hardcore starts at level 5, so depth alone would be free)."""
+    levels = s.get("levels")
+    return s["depth"] if levels is None else levels
+
+
 CATALOGUE: list[Achievement] = [
     # milestones
-    Achievement("deep_diver", "Deep Diver", "\u2693", "Reach 500m.", lambda s: s["depth"] >= 5),
+    Achievement("deep_diver", "Deep Diver", "\u2693", "Descend 5 levels (500m).", lambda s: _levels(s) >= 5),
     Achievement("abyss_walker", "Abyss Walker", "\U0001F30A", "Reach 1000m.", lambda s: s["depth"] >= 10),
     Achievement("bottomless", "Bottomless", "\U0001F573", "Reach 1500m.", lambda s: s["depth"] >= 15),
     Achievement("slayer", "Slayer", "\u2694", "Kill 50 monsters in one run.", lambda s: s["kills"] >= 50),
@@ -34,12 +40,12 @@ CATALOGUE: list[Achievement] = [
                 lambda s: s["kills"] >= 150),
     Achievement("marathon", "Marathon", "\u23F3", "Survive 1000 turns in one run.", lambda s: s["turns"] >= 1000),
     # challenges
-    Achievement("teetotaler", "Teetotaler", "\U0001F6AB", "Reach 500m without drinking a potion.",
-                lambda s: s["depth"] >= 5 and _tracked(s, "potions") and s["potions"] == 0),
-    Achievement("untouchable", "Untouchable", "\U0001F6E1", "Reach 300m without taking any damage.",
-                lambda s: s["depth"] >= 3 and _tracked(s, "damage") and s["damage"] == 0),
-    Achievement("close_call", "Close Call", "\U0001FA78", "Reach 500m after dropping to 3 HP or less.",
-                lambda s: s["depth"] >= 5 and _tracked(s, "lowest_hp") and s["lowest_hp"] <= 3),
+    Achievement("teetotaler", "Teetotaler", "\U0001F6AB", "Descend 5 levels without drinking a potion.",
+                lambda s: _levels(s) >= 5 and _tracked(s, "potions") and s["potions"] == 0),
+    Achievement("untouchable", "Untouchable", "\U0001F6E1", "Clear 3 levels in a row without taking damage.",
+                lambda s: (s.get("clean_levels") or 0) >= 3),
+    Achievement("close_call", "Close Call", "\U0001FA78", "Descend 5 levels after dropping to 3 HP or less.",
+                lambda s: _levels(s) >= 5 and _tracked(s, "lowest_hp") and s["lowest_hp"] <= 3),
     Achievement("daily_delver", "Daily Delver", "\U0001F4C5", "Finish a daily dungeon run.", lambda s: bool(s["daily"])),
     Achievement("hardcore_initiate", "Hardcore Initiate", "\U0001F525", "Reach 800m in hardcore mode.",
                 lambda s: s["mode"] == "hardcore" and s["depth"] >= 8),
@@ -67,6 +73,8 @@ def stats_of(game) -> dict:
     return {
         "mode": getattr(game, "mode", "solo"),
         "depth": game.depth,
+        "levels": game.depth - getattr(game, "start_depth", 0),
+        "clean_levels": getattr(game, "best_clean", None),
         "kills": game.kills,
         "turns": game.turns,
         "daily": bool(game.daily_date),

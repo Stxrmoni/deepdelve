@@ -8,13 +8,15 @@ from deepdelve.runlog import apply_action
 
 def stats(**kw):
     base = {"mode": "solo", "depth": 0, "kills": 0, "turns": 0, "daily": False,
-            "potions": 0, "damage": 0, "lowest_hp": 20}
+            "potions": 0, "damage": 0, "lowest_hp": 20, "levels": None, "clean_levels": 0}
     base.update(kw)
     return base
 
 
 class CatalogueTests(unittest.TestCase):
     def ids(self, **kw):
+        if "depth" in kw and kw.get("levels", "x") == "x":
+            kw["levels"] = kw["depth"]  # solo: levels descended == depth
         return {a.id for a in ach.earned(stats(**kw))}
 
     def test_ids_are_unique_and_have_flair(self):
@@ -40,9 +42,22 @@ class CatalogueTests(unittest.TestCase):
         self.assertNotIn("teetotaler", self.ids(depth=5, potions=1))
         self.assertNotIn("teetotaler", self.ids(depth=4, potions=0))
 
-    def test_untouchable_needs_no_damage(self):
-        self.assertIn("untouchable", self.ids(depth=3, damage=0))
-        self.assertNotIn("untouchable", self.ids(depth=3, damage=1))
+    def test_untouchable_is_three_clean_levels_in_a_row(self):
+        self.assertIn("untouchable", self.ids(clean_levels=3))
+        self.assertNotIn("untouchable", self.ids(clean_levels=2))
+        self.assertNotIn("untouchable", self.ids(mode="coop", clean_levels=None))
+
+    def test_hardcore_does_not_hand_out_depth_for_free(self):
+        # hardcore starts at level 5: dying on the first floor must earn nothing
+        ids = self.ids(mode="hardcore", depth=5, levels=0, potions=0, lowest_hp=2)
+        self.assertEqual(ids, set())
+        self.assertIn("deep_diver", self.ids(mode="hardcore", depth=10, levels=5))
+
+    def test_old_stored_stats_without_levels_still_work(self):
+        s = stats(depth=5)
+        del s["levels"]
+        del s["clean_levels"]
+        self.assertIn("deep_diver", {a.id for a in ach.earned(s)})
 
     def test_close_call(self):
         self.assertIn("close_call", self.ids(depth=5, lowest_hp=3))
@@ -73,6 +88,28 @@ class CatalogueTests(unittest.TestCase):
 
 
 class GameStatsTests(unittest.TestCase):
+    def test_clean_levels_counts_levels_cleared_without_damage(self):
+        g = Game(3)
+        g.keys = 5
+        g.descend()
+        g.keys = 5
+        g.descend()
+        self.assertEqual(g.best_clean, 2)
+        g.damage_taken += 1
+        g.level_damage = 1  # hurt on this level
+        g.keys = 5
+        g.descend()
+        self.assertEqual(g.clean_streak, 0)
+        self.assertEqual(g.best_clean, 2)
+        self.assertEqual(ach.stats_of(g)["clean_levels"], 2)
+
+    def test_levels_descended_in_hardcore(self):
+        h = HardcoreGame(2)
+        self.assertEqual(ach.stats_of(h)["levels"], 0)
+        h.keys = 5
+        h.descend()
+        self.assertEqual(ach.stats_of(h)["levels"], 3)
+
     def test_game_tracks_potions_damage_and_lowest_hp(self):
         g = Game(3)
         self.assertEqual((g.potions_drunk, g.damage_taken, g.lowest_hp), (0, 0, 20))
@@ -146,6 +183,61 @@ class VerifierStatsTests(unittest.TestCase):
         self.assertEqual((depth, turns, dead), (g.depth, g.turns, True))
         self.assertEqual(stats["damage"], g.damage_taken)
         self.assertEqual(stats["mode"], "solo")
+
+
+class ForgeryTests(unittest.TestCase):
+    def test_client_supplied_stats_are_always_overwritten(self):
+        class PB:
+            def __init__(self):
+                self.patched = {}
+
+            def records(self, f, fields="", collection="runs"):
+                if collection == "runs":
+                    g = a_dead_solo()
+                    r = record(g)
+                    r["stats"] = {"depth": 99}
+                    return [r]
+                if collection == "players":
+                    return [{"id": "p", "name": "Tester", "key_hash": key_hash(""), "recovery_hash": "x"}]
+                return []
+
+            def call(self, m, p, b=None):
+                if "runs" in p:
+                    self.patched = b
+                return {}
+
+        pb = PB()
+        verify_runs.process(pb, in_process, budget=60)  # replayer gives no stats
+        self.assertEqual(pb.patched["stats"], {})
+
+
+class LoginRetryTests(unittest.TestCase):
+    def test_login_waits_out_the_servers_rate_limit(self):
+        import urllib.error
+        from unittest import mock
+        pb = verify_runs.PocketBase("http://x")
+        answers = [urllib.error.HTTPError("u", 429, "slow down", {}, None), {"token": "T"}]
+
+        def call(method, path, body=None):
+            a = answers.pop(0)
+            if isinstance(a, Exception):
+                raise a
+            return a
+
+        pb.call = call
+        with mock.patch.object(verify_runs.time, "sleep") as sleep:
+            pb.login("a@b", "pw")
+        self.assertEqual(pb.token, "T")
+        sleep.assert_called_once()
+
+
+class MigrationRulesTests(unittest.TestCase):
+    def test_server_rules_block_client_stats_and_flair(self):
+        from pathlib import Path
+        js = (Path(verify_runs.ROOT) / "server/pb_migrations/1766275200_achievements.js").read_text()
+        self.assertIn("@request.body.stats:isset = false", js)
+        self.assertIn("@request.body.flair:isset = false", js)
+        self.assertIn("a-z0-9_", js)
 
 
 class PlayersMapTests(unittest.TestCase):
