@@ -102,7 +102,10 @@ def local_replayer(repo: Path, cache: Path) -> Replayer:
                              capture_output=True, check=True).stdout
         dest.mkdir(parents=True, exist_ok=True)
         with tarfile.open(fileobj=io.BytesIO(tar)) as t:
-            t.extractall(dest, filter="data")
+            try:
+                t.extractall(dest, filter="data")
+            except TypeError:  # no `filter=` before Python 3.10.12 / 3.11.4
+                t.extractall(dest)  # our own `git archive` output, so safe without it
         return dest
 
     def run(version: str, seed: int, actions: str, daily_date: str | None,

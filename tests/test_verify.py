@@ -1,6 +1,8 @@
 import json
+import os
 import random
 import shutil
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -16,6 +18,14 @@ from tools import verify_runs
 from tools.verify_runs import build_boards, check_run, local_replayer
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def rmtree_force(path):
+    """rmtree that also removes git's read-only object files (Windows refuses them)."""
+    def unlock(func, p, _exc):
+        os.chmod(p, stat.S_IWRITE)
+        func(p)
+    shutil.rmtree(path, onerror=unlock)
 
 
 def play(seed, steps=300, daily_date=None):
@@ -107,21 +117,22 @@ class CoopCheckTests(unittest.TestCase):
         self.assertEqual(check_run(record(died(), mode="", partner=""), in_process)[0], "verified")
 
     def test_coop_run_from_a_version_without_coop_is_unknown_version(self):
-        with tempfile.TemporaryDirectory() as d:
-            repo = Path(d) / "repo"
-            shutil.copytree(ROOT / "deepdelve", repo / "deepdelve",
-                            ignore=shutil.ignore_patterns("__pycache__", "coop.py"))
-            runlog = repo / "deepdelve" / "runlog.py"
-            runlog.write_text(runlog.read_text().split("def replay_coop")[0])
-            (repo / "deepdelve" / "__init__.py").write_text('__version__ = "26.1"\n')
-            git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
-            subprocess.run(["git", "init", "-q", str(repo)], check=True)
-            subprocess.run(git + ["add", "."], check=True)
-            subprocess.run(git + ["commit", "-qm", "old"], check=True)
-            subprocess.run(git + ["tag", "v26.1"], check=True)
-            replayer = local_replayer(repo, Path(d) / "cache")
-            self.assertEqual(check_run(coop_record(version="26.1"), replayer)[2],
-                             "unknown version")
+        d = tempfile.mkdtemp()
+        self.addCleanup(rmtree_force, d)
+        repo = Path(d) / "repo"
+        shutil.copytree(ROOT / "deepdelve", repo / "deepdelve",
+                        ignore=shutil.ignore_patterns("__pycache__", "coop.py"))
+        runlog = repo / "deepdelve" / "runlog.py"
+        runlog.write_text(runlog.read_text().split("def replay_coop")[0])
+        (repo / "deepdelve" / "__init__.py").write_text('__version__ = "26.1"\n')
+        git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        subprocess.run(git + ["add", "."], check=True)
+        subprocess.run(git + ["commit", "-qm", "old"], check=True)
+        subprocess.run(git + ["tag", "v26.1"], check=True)
+        replayer = local_replayer(repo, Path(d) / "cache")
+        self.assertEqual(check_run(coop_record(version="26.1"), replayer)[2],
+                         "unknown version")
 
 
 class CheckRunTests(unittest.TestCase):
@@ -330,7 +341,7 @@ class OlderVersionTests(unittest.TestCase):
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.tmp)
+        self.addCleanup(rmtree_force, self.tmp)
         repo = self.tmp / "repo"
         shutil.copytree(ROOT / "deepdelve", repo / "deepdelve",
                         ignore=shutil.ignore_patterns("__pycache__"))
@@ -351,6 +362,18 @@ class OlderVersionTests(unittest.TestCase):
 
     def test_verifies_run_from_tag(self):
         self.assertEqual(check_run(self.old_run(), self.replayer), ("verified", died().depth, ""))
+
+    def test_extracts_tag_on_a_python_without_tar_filters(self):
+        # Python 3.10.11 (the last 3.10 installer on Windows and macOS) has no `filter=`.
+        import tarfile
+        real = tarfile.TarFile.extractall
+
+        def old_extractall(self, path=".", members=None, *, numeric_owner=False):
+            return real(self, path, members, numeric_owner=numeric_owner)
+
+        with mock.patch.object(tarfile.TarFile, "extractall", old_extractall):
+            replayer = local_replayer(self.tmp / "repo", self.tmp / "cache-old-python")
+            self.assertEqual(check_run(self.old_run(), replayer)[0], "verified")
 
     def test_tag_wins_over_current_code_with_same_version(self):
         # Development continues on main before the version number changes: runs from the

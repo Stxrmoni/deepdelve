@@ -26,6 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       publish: ${{ steps.changed.outputs.publish }}
+      crashed: ${{ steps.fallback.outputs.crashed }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,11 +49,18 @@ jobs:
         run: python tools/verify_runs.py --out docs/leaderboard.json
 
       - name: Server unreachable - keep the last published boards
+        id: fallback
         if: steps.verify.outcome != 'success'
         env:
           LIVE: https://stxrmoni.github.io/deepdelve/leaderboard.json
+          PB_URL: ${{ secrets.PB_URL }}
         run: |
           echo "::warning::Couldn't verify runs (is the server PC on?). Keeping the last published boards."
+          # A server that answers but still failed the checker is a real problem (bad login,
+          # bad migration, a bug): the alert job at the end turns the run red for it.
+          if [ -n "$PB_URL" ] && curl -fsS -m 20 "$PB_URL/api/health" > /dev/null; then
+            echo "crashed=true" >> "$GITHUB_OUTPUT"
+          fi
           curl -fsSL "$LIVE" -o docs/leaderboard.json || python tools/verify_runs.py --out docs/leaderboard.json
         # (with no PB_URL, verify_runs.py just writes an empty board)
 
@@ -90,3 +98,13 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  alert:
+    # Publishing still happens (above); this only makes a real checker failure visible.
+    needs: [build, deploy]
+    if: always() && needs.build.outputs.crashed == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "::error::The server is up but the run checker failed (login, migration or bug). See the 'Verify new runs' step."
+          exit 1
